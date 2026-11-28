@@ -86,7 +86,7 @@ function ReviewCard({
       const kp = points.split("\n").map((k) => k.trim()).filter(Boolean);
       // One atomic server call: branch + memory + links + queue status commit or roll back together.
       const res = await approveReviewItem({
-        data: { id: item.id, action, targetId: target || null, branchName: name.trim(), title: title.trim(), keyPoints: kp },
+        data: { id: item.id, action, targetId: target || null, branchName: name.trim(), title: title.trim(), keyPoints: kp, sectorId: item.suggestedSectorId ?? null },
       });
       if (!res.ok) throw new Error(res.error);
     },
@@ -107,6 +107,12 @@ function ReviewCard({
 
   return (
     <section className="rounded-2xl border border-border bg-card/70 p-4">
+      {item.externalAi ? (
+        <p className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Badge tone="gold">External AI</Badge>
+          {item.suggestedPath ? <span>Suggested: {item.suggestedPath}</span> : null}
+        </p>
+      ) : null}
       {item.connectorName ? (
         <p className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <Badge tone="gold">From {item.connectorName}</Badge>

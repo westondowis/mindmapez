@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { AccountSignOut } from "@/components/account-sign-out";
+import { AddMemoryTool } from "@/components/add-memory-tool";
 import { DriveBackupCard } from "@/components/drive-backup-card";
 import { AppShell } from "@/components/app-shell";
 import { PageHeader } from "@/components/page-header";
@@ -119,6 +120,9 @@ function SettingsPage() {
     <AppShell>
       <div className="mx-auto max-w-xl">
         <PageHeader kicker="Account" title="Settings" description="Your mesh, your plan, your data." />
+        <div className="mb-4">
+          <AddMemoryTool />
+        </div>
         <section className="rounded-xl border border-border bg-card p-5">
           <h2 className="font-display text-xl">You</h2>
           <p className="mt-2 text-sm text-foreground">{user?.displayName ?? "Signed in"}</p>

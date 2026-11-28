@@ -14,6 +14,10 @@ export type ReviewItem = {
   connectorName?: string | null;
   /** The title the connector proposed. */
   suggestedTitle?: string | null;
+  /** Queued from the Add Memory tool (pasted external AI output). */
+  externalAi?: boolean;
+  suggestedPath?: string | null;
+  suggestedSectorId?: string | null;
 };
 
 /** Spoken cues meaning "I'm finished, store what I said". */

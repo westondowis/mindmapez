@@ -3,7 +3,8 @@ import { autoTagText, syncMemoryTags } from "@/lib/tags-core";
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { getSql, withTransaction } from "@/lib/db";
-import { assignSectorFromName, branchKindForDepth, isSectorId } from "@/lib/brain";
+import { assignSectorFromName, branchKindForDepth, isSectorId, mergeSectors, parseSectorOverrides } from "@/lib/brain";
+import { extractExternalItems, resolveDestination, MAX_EXTERNAL_ITEMS, type ExternalItem } from "@/lib/external-memory";
 import { newBranchPosition } from "@/lib/branch-memories";
 import { organizeLocal } from "@/lib/organize";
 import { normalizeTags } from "@/lib/tags";
@@ -23,6 +24,9 @@ type Row = {
   created_at: string | Date;
   connector_name: string | null;
   suggested_title: string | null;
+  source_kind: string | null;
+  suggested_path: string | null;
+  suggested_sector: string | null;
 };
 
 const parse = (s: string): string[] => {
@@ -71,7 +75,9 @@ export const listReviews = createServerFn({ method: "GET" })
       select r.id, r.raw, r.key_points_json, r.keywords_json, r.action, r.concept_id, r.concept_name,
              r.suggested_name, r.created_at,
              case when r.source_kind = 'connector' then coalesce(k.display_name, 'Connector') end as connector_name,
-             r.untrusted_payload_json ->> 'title' as suggested_title
+             r.untrusted_payload_json ->> 'title' as suggested_title,
+             r.source_kind, r.untrusted_payload_json ->> 'suggestedBranchPath' as suggested_path,
+             r.untrusted_payload_json ->> 'sectorId' as suggested_sector
       from pending_reviews r
       left join connectors k on k.id = r.connector_id and k.user_id = r.user_id
       where r.user_id = ${context.userId} and r.status = 'pending'
@@ -89,6 +95,9 @@ export const listReviews = createServerFn({ method: "GET" })
       createdAt: new Date(r.created_at).toISOString(),
       connectorName: r.connector_name,
       suggestedTitle: r.suggested_title,
+      externalAi: r.source_kind === 'external_ai',
+      suggestedPath: r.suggested_path,
+      suggestedSectorId: r.suggested_sector,
     }));
   });
 
@@ -151,6 +160,8 @@ export const approveReviewItem = createServerFn({ method: "POST" })
       branchName?: string;
       title?: string;
       keyPoints?: string[];
+      /** Sector for a new top-level branch (external AI suggestions). */
+      sectorId?: string | null;
     }) => input,
   )
   .middleware([authMiddleware])
@@ -196,7 +207,7 @@ export const approveReviewItem = createServerFn({ method: "POST" })
               depth += 1;
             }
           }
-          const sectorId = parent ? parent.sector_id : assignSectorFromName(name);
+          const sectorId = parent ? parent.sector_id : isSectorId(data.sectorId) ? data.sectorId : assignSectorFromName(name);
           const siblings = concepts.filter((c) => (c.parent_id ?? null) === (parent?.id ?? null) && (parent ? true : c.sector_id === sectorId)).length;
           const pos = newBranchPosition(parent ? { positionX: parent.position_x, positionY: parent.position_y } : null, siblings);
           conceptId = newId();
@@ -255,4 +266,56 @@ export const approveReviewItem = createServerFn({ method: "POST" })
     } catch (err) {
       return { ok: false as const, error: err instanceof Error ? err.message : "Could not approve that item." };
     }
+  });
+
+/**
+ * Smart-sort text pasted from an external AI (or raw notes) and queue each item in the Review queue.
+ * Nothing is written to the mesh until the user approves. The pasted text is treated as untrusted data.
+ */
+export const smartSortAndQueueExternalMemory = createServerFn({ method: "POST" })
+  .validator((input: { pastedText: string }) => input)
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) => {
+    const text = (data.pastedText ?? "").trim().slice(0, 60000);
+    if (!text) return { ok: false as const, error: "Paste something first." };
+    const userId = context.userId;
+    const sql = await getSql();
+
+    const settings = await sql<{ brain_sectors_json: string | null }>`select brain_sectors_json from user_settings where user_id = ${userId}`;
+    const sectors = mergeSectors(parseSectorOverrides(settings[0]?.brain_sectors_json));
+    const rows = await sql<{ id: string; name: string; parent_id: string | null; sector_id: string; description: string | null }>`
+      select id, name, parent_id, sector_id, description from concepts where user_id = ${userId}
+    `;
+    const concepts = rows.map((r) => ({ id: r.id, name: r.name, parentId: r.parent_id, sectorId: r.sector_id, description: r.description }));
+
+    let items: ExternalItem[] | null = extractExternalItems(text);
+    if (!items) {
+      const o = organizeLocal(text.slice(0, 8000));
+      items = [{ title: o.title, summary: o.summary, body: text.slice(0, 8000), keyPoints: o.summary ? [o.summary] : [], tags: o.tags, suggestedSector: "", suggestedBranchPath: "" }];
+    }
+    items = items.slice(0, MAX_EXTERNAL_ITEMS);
+
+    const queued: { id: string; title: string; action: ReviewAction; path: string }[] = [];
+    try {
+      await withTransaction(async (tx) => {
+        for (const it of items!) {
+          const dest = resolveDestination(it, sectors, concepts);
+          const tags = normalizeTags(it.tags).slice(0, 8);
+          const keyPoints = (it.keyPoints.length ? it.keyPoints : it.summary ? [it.summary] : []).slice(0, 6);
+          const id = newId();
+          const payload = JSON.stringify({ title: it.title, suggestedBranchPath: it.suggestedBranchPath, sectorId: dest.sectorId });
+          await tx`
+            insert into pending_reviews
+              (id, user_id, raw, key_points_json, keywords_json, action, concept_id, concept_name, suggested_name, source_kind, untrusted_payload_json)
+            values (${id}, ${userId}, ${it.body.slice(0, 8000)}, ${JSON.stringify(keyPoints)}, ${JSON.stringify(tags)},
+              ${dest.action}, ${dest.conceptId}, ${dest.conceptName}, ${dest.suggestedName}, 'external_ai', ${payload}::jsonb)
+          `;
+          queued.push({ id, title: it.title || it.body.slice(0, 60), action: dest.action, path: dest.path });
+        }
+      });
+    } catch (err) {
+      console.error("smartSortAndQueueExternalMemory failed", err);
+      return { ok: false as const, error: "Could not queue that. Try again." };
+    }
+    return { ok: true as const, count: queued.length, items: queued };
   });
