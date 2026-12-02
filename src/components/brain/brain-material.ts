@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { strikeEnvelope } from "@/lib/lightning";
 
 /** Shown in the corner of the brain view so you can tell which build is live. */
 // NOTE: Increment this semantic patch version (e.g., v5.19 -> v5.20) on every single feature commit or bug fix.
@@ -6,8 +7,9 @@ import * as THREE from "three";
 // v5.22: memories are owned by stable branch id; creating a sub-branch never moves/re-renders memories under it.
 // v5.23: memories anchor to their own branch id; tapping/dragging another branch no longer drags every memory onto it.
 // v5.31: scroll padding clears the fixed bottom nav and iOS safe area on every page.
+// v5.54: ambient nether lightning bolts strike the brain; triggerStrike() lights the struck cortex in the shader.
 // v5.49: /api/version reports this value from the server so a publish can be checked without the UI.
-export const BRAIN_BUILD = "v5.53";
+export const BRAIN_BUILD = "v5.54";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;
@@ -81,6 +83,12 @@ export type BrainMaterialHandle = {
   tick: (seconds: number) => void;
   /** Light up one region (centre in the brain's normalised noise space); null returns to rest. */
   setHot: (centre: THREE.Vector3 | null, radius?: number) => void;
+  /**
+   * A lightning bolt just reached the surface at `local` (the brain's normalised noise space, i.e.
+   * (point - uCenter) * uInv). Lights the surrounding ridges and veins cyan-violet and decays on its own.
+   * Additive with setHot, so a hovered sector keeps its own highlight.
+   */
+  triggerStrike: (local: THREE.Vector3, strength?: number) => void;
   dispose: () => void;
 };
 
@@ -117,7 +125,12 @@ export function createBrainMaterial(
     uHotPulse: { value: HOT_REST.pulse as number },
     /** Brightness/amplitude multiplier for the hovered sector. */
     uHotAmp: { value: HOT_REST.amp as number },
+    uStrikeP: { value: new THREE.Vector3() },
+    uStrikeA: { value: 0 },
   };
+  let strikeStart = -10;
+  let strikeStrength = 1;
+  let strikePending = false;
   let hotTarget = 0;
   let pulseTarget: number = HOT_REST.pulse;
   let ampTarget: number = HOT_REST.amp;
@@ -147,6 +160,8 @@ uniform float uHotR;
 uniform float uHot;
 uniform float uHotPulse;
 uniform float uHotAmp;
+uniform vec3 uStrikeP;
+uniform float uStrikeA;
 ${NOISE}`,
       )
       .replace(
@@ -195,10 +210,19 @@ normal = brainBump(-vViewPosition, normal, vec2(dFdx(hb), dFdy(hb))*2.2, faceDir
     vec3 hotCol = mix(vec3(0.1, 0.85, 1.0), vec3(1.0, 0.86, 0.35), clamp(bolt * flick, 0.0, 1.0));
     totalEmissiveRadiance += hotCol * (bolt * 7.0 * (0.6 + flick) + arc * 3.5 + 0.35) * m * uHotAmp;
   }
+  // Cosmic lightning impact: ridges and veins around the strike glow electric cyan to violet (additive).
+  if (uStrikeA > 0.001) {
+    float sd = distance(wp, uStrikeP);
+    float sm = uStrikeA * (1.0 - smoothstep(0.02, 0.38, sd));
+    float ridges = smoothstep(0.86, 0.985, r1) + 0.7 * smoothstep(0.93, 0.995, r2) + 0.45 * smoothstep(0.9, 0.99, ridge(wp * 52.0 + warp * 0.35 + 9.1));
+    vec3 sc = mix(vec3(0.22, 0.74, 0.97), vec3(0.75, 0.52, 0.99), smoothstep(0.0, 0.34, sd));
+    float core = (1.0 - smoothstep(0.0, 0.07, sd));
+    totalEmissiveRadiance += sc * (ridges * 5.5 + 0.35) * sm + vec3(0.8, 0.95, 1.0) * core * uStrikeA * 1.6;
+  }
 }`,
       );
   };
-  material.customProgramCacheKey = () => "brain-veins-v7";
+  material.customProgramCacheKey = () => "brain-veins-v8";
 
   return {
     material,
@@ -217,8 +241,18 @@ normal = brainBump(-vViewPosition, normal, vec2(dFdx(hb), dFdy(hb))*2.2, faceDir
         uniforms.uHotAmp.value = centre ? 1.2 : HOT_REST.amp;
       }
     },
+    triggerStrike: (local, strength = 1) => {
+      uniforms.uStrikeP.value.copy(local);
+      strikeStrength = strength;
+      strikePending = true;
+    },
     tick: (seconds) => {
       uniforms.uTime.value = seconds;
+      if (strikePending) {
+        strikeStart = seconds;
+        strikePending = false;
+      }
+      uniforms.uStrikeA.value = strikeEnvelope(seconds - strikeStart) * strikeStrength;
       uniforms.uHot.value += (hotTarget - uniforms.uHot.value) * 0.16;
       uniforms.uHotPulse.value += (pulseTarget - uniforms.uHotPulse.value) * 0.1;
       uniforms.uHotAmp.value += (ampTarget - uniforms.uHotAmp.value) * 0.12;

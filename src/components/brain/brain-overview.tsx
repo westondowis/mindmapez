@@ -17,7 +17,8 @@ import * as THREE from "three";
 import { primaryBranches, SECTOR_INSIGHT, sectorTitle, type BrainSector, type BrainSectorId } from "@/lib/brain";
 import type { Concept } from "@/lib/types";
 import { canvasNdc, owningSector, brainIntersections } from "@/lib/brain-picking";
-import { BRAIN_BUILD, createBrainMaterial } from "./brain-material";
+import { BRAIN_BUILD, createBrainMaterial, type BrainMaterialHandle } from "./brain-material";
+import { firstStrikeDelay, generateBolt, generateForks, nextStrikeDelay, pickOrigin, strikeEnvelope, STRIKE_DURATION, STRIKE_GROW, type V3 } from "@/lib/lightning";
 import { EmojiGlyph } from "@/components/emoji-glyph";
 
 const MIN_DIST = 1.35;
@@ -156,6 +157,160 @@ function useReducedMotion() {
     return () => mq.removeEventListener("change", apply);
   }, []);
   return reduced;
+}
+
+
+/** Brain-shader space is the fitted space divided by the fit size (1.7), same as setHot callers use. */
+const SHADER_FIT = 1.7;
+
+type BoltLayer = { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; base: THREE.Color; hdr: number; opacity: number; indexCount: number };
+type Strike = { born: number; impact: THREE.Vector3; normal: THREE.Vector3; strength: number; arrived: boolean; layers: BoltLayer[] };
+
+function boltLayer(points: V3[], radius: number, color: string, hdr: number, opacity: number): BoltLayer {
+  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])), false, "catmullrom", 0);
+  const tubular = (points.length - 1) * 3;
+  const geo = new THREE.TubeGeometry(curve, tubular, radius, 5, false);
+  const base = new THREE.Color(color);
+  const mat = new THREE.MeshBasicMaterial({
+    color: base.clone(),
+    transparent: true,
+    opacity,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    toneMapped: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 20;
+  mesh.raycast = () => {};
+  geo.setDrawRange(0, 0);
+  return { mesh, mat, base, hdr, opacity, indexCount: geo.index ? geo.index.count : 0 };
+}
+
+/** Free every GPU resource of one strike. */
+function disposeStrike(strike: Strike, parent: THREE.Object3D | null) {
+  for (const l of strike.layers) {
+    parent?.remove(l.mesh);
+    l.mesh.geometry.dispose();
+    l.mat.dispose();
+  }
+  strike.layers.length = 0;
+}
+
+/**
+ * Ambient cosmic lightning: every 5-25 s (first one after 3-5 s) a jagged bolt arcs from deep space and ends
+ * on the real brain surface, lights the struck cortex via handle.triggerStrike, and spikes a local point light.
+ * Skipped while the tab is hidden or when the user prefers reduced motion. Lives in the brain's lifted group,
+ * so coordinates match the fitted model.
+ */
+function NetherLightning({ fitted, handle, reduced }: { fitted: THREE.Object3D; handle: BrainMaterialHandle; reduced: boolean }) {
+  const anchor = useRef<THREE.Group>(null);
+  const light = useRef<THREE.PointLight>(null);
+  const active = useRef<Strike | null>(null);
+  const camera = useThree((s) => s.camera);
+
+  useEffect(() => {
+    if (reduced) return;
+    let timer: number | undefined;
+    let dead = false;
+    let first = true;
+
+    const clear = () => {
+      if (active.current) disposeStrike(active.current, anchor.current);
+      active.current = null;
+      if (light.current) light.current.intensity = 0;
+    };
+
+    const start = (strength: number) => {
+      const group = anchor.current;
+      if (!group || active.current) return;
+      group.updateWorldMatrix(true, false);
+      const camLocal = group.worldToLocal(camera.position.clone());
+      const camAz = Math.atan2(camLocal.z, camLocal.x);
+      const caster = new THREE.Raycaster();
+      for (let attempt = 0; attempt < 8; attempt++) {
+        const o = pickOrigin(camAz);
+        const aim = new THREE.Vector3((Math.random() - 0.5) * 1.0, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.7);
+        const originW = group.localToWorld(new THREE.Vector3(o[0], o[1], o[2]));
+        const dirW = group.localToWorld(aim).sub(originW).normalize();
+        caster.set(originW, dirW);
+        caster.far = 12;
+        const hit = caster.intersectObject(fitted, true)[0];
+        if (!hit) continue;
+        const impact = group.worldToLocal(hit.point.clone());
+        const normal = impact.clone().normalize();
+        // Only strike what the viewer can see.
+        if (normal.dot(camLocal.clone().normalize()) < -0.05) continue;
+
+        const end: V3 = [impact.x, impact.y, impact.z];
+        const main = generateBolt(o, end, 14 + Math.floor(Math.random() * 7), Math.random, 0.07);
+        const forks = generateForks(main, Math.random);
+        const layers: BoltLayer[] = [
+          boltLayer(main, 0.034, "#a855f7", 2.2, 0.2),
+          boltLayer(main, 0.018, "#38bdf8", 2.8, 0.32),
+          boltLayer(main, 0.0095, "#e0f7ff", 3.6, 0.75),
+          boltLayer(main, 0.0042, "#ffffff", 5, 1),
+        ];
+        for (const f of forks) {
+          layers.push(boltLayer(f, 0.014, "#a855f7", 2.2, 0.18), boltLayer(f, 0.0042, "#e0f7ff", 3.4, 0.8));
+        }
+        layers.forEach((l) => group.add(l.mesh));
+        active.current = { born: performance.now() / 1000, impact, normal, strength, arrived: false, layers };
+        return;
+      }
+    };
+
+    const fire = () => {
+      if (dead) return;
+      const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+      if (!hidden && !active.current) start(first ? 0.65 : 1);
+      first = false;
+      timer = window.setTimeout(fire, nextStrikeDelay());
+    };
+    timer = window.setTimeout(fire, firstStrikeDelay());
+
+    return () => {
+      dead = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+      clear();
+    };
+  }, [reduced, camera, fitted]);
+
+  useFrame(() => {
+    const s = active.current;
+    if (!s) return;
+    const t = performance.now() / 1000 - s.born;
+    const grow = Math.min(1, t / STRIKE_GROW);
+    if (!s.arrived && t >= STRIKE_GROW) {
+      s.arrived = true;
+      handle.triggerStrike(s.impact.clone().divideScalar(SHADER_FIT), s.strength);
+    }
+    const level = (t < STRIKE_GROW ? 1 : strikeEnvelope(t - STRIKE_GROW)) * s.strength;
+    for (const l of s.layers) {
+      l.mat.color.copy(l.base).multiplyScalar(l.hdr * level);
+      l.mat.opacity = l.opacity * Math.min(1, level * 1.6);
+      const geo = l.mesh.geometry;
+      const per = 5 * 6;
+      const tubular = (geo.index ? geo.index.count : 0) / per;
+      geo.setDrawRange(0, Math.floor(grow * tubular) * per);
+    }
+    const pl = light.current;
+    if (pl) {
+      pl.position.copy(s.impact).addScaledVector(s.normal, 0.14);
+      pl.intensity = s.arrived ? 18 * level : 0;
+    }
+    if (t >= STRIKE_GROW + STRIKE_DURATION) {
+      disposeStrike(s, anchor.current);
+      active.current = null;
+      if (pl) pl.intensity = 0;
+    }
+  });
+
+  return (
+    <group ref={anchor}>
+      <pointLight ref={light} intensity={0} distance={2.6} decay={2} color="#8fd3ff" />
+    </group>
+  );
 }
 
 /** Swallows a render error so a failed glow effect never blanks the whole brain. */
@@ -444,6 +599,9 @@ function BrainModel({
     // Lifted a little so the tour card and hover panel don't cover the lower lobes.
     <group ref={pickRoot} position={[0, guide ? GUIDE_LIFT : BRAIN_LIFT, 0]}>
       <primitive object={fitted} />
+      <Quiet>
+        <NetherLightning fitted={fitted} handle={handle} reduced={reduced} />
+      </Quiet>
       {pins.map(({ sector, pos, label }) => {
         const hot = hover === sector.id || spotlightId === sector.id;
         return (
