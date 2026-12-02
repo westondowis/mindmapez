@@ -738,19 +738,29 @@ export function BrainOverview({
   useEffect(() => {
     let timer: number | undefined;
     let first = true;
+    const bursts: number[] = [];
     const fire = () => {
       const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
       if (hidden) {
         timer = window.setTimeout(fire, 2000);
         return;
       }
-      window.dispatchEvent(new CustomEvent("mindmeld:strike", { detail: { strength: reduced ? 0.45 : first ? 0.85 : 1 } }));
+      // 1-3 strikes per visit, each a beat apart (a strike lasts ~0.6 s).
+      const n = 1 + Math.floor(Math.random() * 3);
+      for (let i = 0; i < n; i++) {
+        bursts.push(
+          window.setTimeout(() => {
+            window.dispatchEvent(new CustomEvent("mindmeld:strike", { detail: { strength: reduced ? 0.45 : first && i === 0 ? 0.85 : 0.7 + Math.random() * 0.3 } }));
+          }, i * (750 + Math.random() * 600)),
+        );
+      }
       first = false;
       timer = window.setTimeout(fire, nextStrikeDelay() + (reduced ? 10000 : 0));
     };
     timer = window.setTimeout(fire, firstStrikeDelay());
     return () => {
       if (timer !== undefined) window.clearTimeout(timer);
+      bursts.forEach((t) => window.clearTimeout(t));
     };
   }, [reduced]);
 
