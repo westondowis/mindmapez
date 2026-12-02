@@ -49,7 +49,7 @@ test("scheduler ranges and origin radius", () => {
     const f = firstStrikeDelay(seeded(i + 1));
     const n = nextStrikeDelay(seeded(i + 1));
     assert.ok(f >= 3000 && f < 5000);
-    assert.ok(n >= 5000 && n < 25000);
+    assert.ok(n >= 3000 && n < 15000);
     const o = pickOrigin(0.4, seeded(i + 1));
     const r = Math.hypot(...o);
     assert.ok(r >= 3.79 && r <= 4.51 && o[1] > 0);

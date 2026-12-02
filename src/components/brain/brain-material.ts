@@ -13,7 +13,7 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v5.57: lightning schedule runs in the frame loop (timer-free) so automatic strikes fire; manual tap kept.
 // v5.58: idle lightning dispatches the same event as the version-label tap, on a timer in BrainOverview; reduced motion gets softer, rarer strikes instead of none.
 // v5.49: /api/version reports this value from the server so a publish can be checked without the UI.
-export const BRAIN_BUILD = "v5.59";
+export const BRAIN_BUILD = "v5.60";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;

@@ -210,7 +210,7 @@ function disposeStrike(strike: Strike, parent: THREE.Object3D | null) {
 function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Object3D; handle: BrainMaterialHandle; reduced: boolean; radii: THREE.Vector3 }) {
   const anchor = useRef<THREE.Group>(null);
   const light = useRef<THREE.PointLight>(null);
-  const active = useRef<Strike | null>(null);
+  const active = useRef<Strike[]>([]);
   const camera = useThree((s) => s.camera);
 
   /** Latest start(), also reachable through the "mindmeld:strike" window event (the version-label tap and the idle scheduler both use it). */
@@ -218,14 +218,14 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
 
   useEffect(() => {
     const clear = () => {
-      if (active.current) disposeStrike(active.current, anchor.current);
-      active.current = null;
+      active.current.forEach((x) => disposeStrike(x, anchor.current));
+      active.current = [];
       if (light.current) light.current.intensity = 0;
     };
 
     const start = (strength: number) => {
       const group = anchor.current;
-      if (!group || active.current) return;
+      if (!group || active.current.length >= 3) return;
       group.updateWorldMatrix(true, false);
       const camLocal = group.worldToLocal(camera.position.clone());
       const camAz = Math.atan2(camLocal.z, camLocal.x);
@@ -244,7 +244,7 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
           layers.push(boltLayer(f, 0.03, "#a855f7", 2.2, 0.2), boltLayer(f, 0.007, "#e0f7ff", 3.6, 0.85));
         }
         layers.forEach((l) => group.add(l.mesh));
-        active.current = { born: performance.now() / 1000, impact, normal, strength, arrived: false, layers };
+        active.current.push({ born: performance.now() / 1000, impact, normal, strength, arrived: false, layers });
       };
       for (let attempt = 0; attempt < 6; attempt++) {
         const o = pickOrigin(camAz);
@@ -272,7 +272,7 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
     // Tap the version label (or dispatch "mindmeld:strike") to fire one on demand.
     const manual = (e: Event) => {
       const strength = (e as CustomEvent<{ strength?: number }>).detail?.strength;
-      if (!active.current) start(typeof strength === "number" ? strength : 1);
+      start(typeof strength === "number" ? strength : 1);
     };
     window.addEventListener("mindmeld:strike", manual);
 
@@ -284,30 +284,36 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
   }, [reduced, camera, fitted, radii]);
 
   useFrame(() => {
-    const s = active.current;
-    if (!s) return;
-    const t = performance.now() / 1000 - s.born;
-    const grow = Math.min(1, t / STRIKE_GROW);
-    if (!s.arrived && t >= STRIKE_GROW) {
-      s.arrived = true;
-      handle.triggerStrike(s.impact.clone().divideScalar(SHADER_FIT), s.strength);
-    }
-    const level = (t < STRIKE_GROW ? 1 : strikeEnvelope(t - STRIKE_GROW)) * s.strength;
-    for (const l of s.layers) {
-      l.mat.color.copy(l.base).multiplyScalar(l.hdr * level);
-      l.mat.opacity = l.opacity * Math.min(1, level * 1.6);
-      const per = TUBE_RADIAL * 6;
-      l.mesh.geometry.setDrawRange(0, Math.ceil(grow * (l.indexCount / per)) * per);
+    const now = performance.now() / 1000;
+    let bright = 0;
+    let top: Strike | null = null;
+    for (const s of active.current.slice()) {
+      const t = now - s.born;
+      const grow = Math.min(1, t / STRIKE_GROW);
+      if (!s.arrived && t >= STRIKE_GROW) {
+        s.arrived = true;
+        handle.triggerStrike(s.impact.clone().divideScalar(SHADER_FIT), s.strength);
+      }
+      const level = (t < STRIKE_GROW ? 1 : strikeEnvelope(t - STRIKE_GROW)) * s.strength;
+      for (const l of s.layers) {
+        l.mat.color.copy(l.base).multiplyScalar(l.hdr * level);
+        l.mat.opacity = l.opacity * Math.min(1, level * 1.6);
+        const per = TUBE_RADIAL * 6;
+        l.mesh.geometry.setDrawRange(0, Math.ceil(grow * (l.indexCount / per)) * per);
+      }
+      if (s.arrived && level >= bright) {
+        bright = level;
+        top = s;
+      }
+      if (t >= STRIKE_GROW + STRIKE_DURATION) {
+        disposeStrike(s, anchor.current);
+        active.current = active.current.filter((x) => x !== s);
+      }
     }
     const pl = light.current;
     if (pl) {
-      pl.position.copy(s.impact).addScaledVector(s.normal, 0.14);
-      pl.intensity = s.arrived ? 18 * level : 0;
-    }
-    if (t >= STRIKE_GROW + STRIKE_DURATION) {
-      disposeStrike(s, anchor.current);
-      active.current = null;
-      if (pl) pl.intensity = 0;
+      if (top) pl.position.copy((top as Strike).impact).addScaledVector((top as Strike).normal, 0.14);
+      pl.intensity = 18 * bright;
     }
   });
 
@@ -745,13 +751,13 @@ export function BrainOverview({
         timer = window.setTimeout(fire, 2000);
         return;
       }
-      // 1-3 strikes per visit, each a beat apart (a strike lasts ~0.6 s).
+      // 1-3 strikes per visit, nearly together, each from its own random angle.
       const n = 1 + Math.floor(Math.random() * 3);
       for (let i = 0; i < n; i++) {
         bursts.push(
           window.setTimeout(() => {
             window.dispatchEvent(new CustomEvent("mindmeld:strike", { detail: { strength: reduced ? 0.45 : first && i === 0 ? 0.85 : 0.7 + Math.random() * 0.3 } }));
-          }, i * (750 + Math.random() * 600)),
+          }, i * (60 + Math.random() * 220)),
         );
       }
       first = false;

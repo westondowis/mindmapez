@@ -39,8 +39,8 @@ export function strikeEnvelope(t: number): number {
 
 /** First strike lands 3-5 s after entering the view. */
 export const firstStrikeDelay = (rng: Rng = Math.random) => 3000 + rng() * 2000;
-/** Later strikes come unhurried: 5-25 s apart. */
-export const nextStrikeDelay = (rng: Rng = Math.random) => 5000 + rng() * 20000;
+/** Strikes come 3-15 s apart. */
+export const nextStrikeDelay = (rng: Rng = Math.random) => 3000 + rng() * 12000;
 
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const len = (a: V3) => Math.hypot(a[0], a[1], a[2]);
