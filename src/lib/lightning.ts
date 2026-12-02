@@ -109,10 +109,15 @@ export function generateForks(main: V3[], rng: Rng): V3[][] {
   return forks;
 }
 
-/** Cosmic origin on a wide sphere (radius 3.8-4.5), biased to the upper hemisphere and to the camera side. */
+/**
+ * Cosmic origin on a wide sphere (radius 3.8-4.5), high above and off to one SIDE of the camera. A bolt that starts
+ * behind the camera would be seen end-on (a dot), so the azimuth is kept 55-120 degrees away from the camera's,
+ * on a random side; the bolt then streaks across the screen into the brain.
+ */
 export function pickOrigin(camAzimuth: number, rng: Rng = Math.random): V3 {
-  const az = camAzimuth + (rng() - 0.5) * 2.1;
-  const y = 0.2 + 0.8 * Math.pow(rng(), 0.8);
+  const side = rng() < 0.5 ? -1 : 1;
+  const az = camAzimuth + side * (0.96 + rng() * 1.14);
+  const y = 0.35 + 0.6 * rng();
   const r = Math.sqrt(Math.max(0, 1 - y * y));
   const R = 3.8 + rng() * 0.7;
   return [Math.cos(az) * r * R, y * R, Math.sin(az) * r * R];

@@ -17,6 +17,8 @@ export type RecognizerEvents = {
   onResult: (results: { text: string; final: boolean }[]) => void;
   onEnd: () => void;
   onError: (code?: string) => void;
+  /** Recorder-based capture (iPhone): true when speech starts, false when that chunk's speech is over. While true the pause timer is held. */
+  onActivity?: (active: boolean) => void;
 };
 
 export type Recognizer = { start: () => void; stop: () => void; abort: () => void };
@@ -49,6 +51,8 @@ export type SessionOptions = {
   onBargeIn?: () => void;
   /** iOS WebKit: single-utterance recognizers (each is restarted by the session, so the thought is never cut). */
   iosSingle: boolean;
+  /** False disables the live recognizer during speech (set for the recorder adapter). Default: on. */
+  voiceBargeIn?: boolean;
   /** Words heard over the assistant before it is an interruption (default 2). */
   bargeMinWords?: number;
   isContinuous: () => boolean;
@@ -175,6 +179,10 @@ export class VoiceSession {
         onEnd: () => {
           if (live()) this.ended(gen);
         },
+        onActivity: (active) => {
+          if (!live()) return;
+          if (active) this.clearTimer(); // still talking: never send a half-spoken thought
+        },
         onError: (code) => {
           if (!live()) return;
           if (code === "not-allowed" || code === "service-not-allowed") {
@@ -223,6 +231,8 @@ export class VoiceSession {
       return;
     }
     if (!t) this.idleRestarts++;
+    // A held thought whose pause timer was cleared (speech heard but nothing transcribed) must still be sent.
+    if (t && !this.timer) this.timer = setTimeout(() => gen === this.gen && this.phase === "listening" && this.commit(), this.opts.silenceMs);
     this.carry = t;
     this.final = t;
     this.interim = "";
@@ -311,6 +321,8 @@ export class VoiceSession {
   /** Keep the mic live while speaking so the user can interrupt by voice, on every platform. */
   private listenWhileSpeaking(turn: number) {
     if (!this.active || !this.opts.isContinuous() || !this.opts.isUserSpeech) return;
+    // Recorder-based capture (iPhone) would transcribe the assistant's own voice: interrupt by tap instead.
+    if (this.opts.voiceBargeIn === false) return;
     const open = () => turn === this.turn && this.phase === "speaking" && this.active;
     const launch = () => {
       if (!open()) return;

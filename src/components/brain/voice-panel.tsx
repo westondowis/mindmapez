@@ -3,10 +3,11 @@ import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { askAssistant, setVoiceChoice, voiceIngest } from "@/lib/server/assistant";
-import { synthesizeSpeech } from "@/lib/server/ai";
+import { synthesizeSpeech, transcribeSpeech } from "@/lib/server/ai";
+import { recorderRecognizer, releaseMic, warmMic } from "@/lib/voice-recorder";
 import { getGraph } from "@/lib/server/memories";
 import { listReviews, queueReview, recordVoiceTurn } from "@/lib/server/reviews";
-import { RECOGNIZER_GAP_MS, RECOGNIZER_RESTART_MS, SILENT_WAV, VAD_SILENCE_MS, isEchoOf, preferRecognitionOnly } from "@/lib/voice";
+import { RECOGNIZER_GAP_MS, RECOGNIZER_RESTART_MS, SILENT_WAV, VAD_SILENCE_MS, isEchoOf, isIOSWebKit, preferRecognitionOnly } from "@/lib/voice";
 import { createTurnProcessor } from "@/lib/voice-ingest";
 import { startEnergyMonitor } from "@/lib/voice-energy";
 import { VoiceSession, type Phase, type Recognizer, type RecognizerEvents } from "@/lib/voice-session";
@@ -83,6 +84,24 @@ export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }
     }
   });
   const voiceTouched = useRef(false);
+  /** Saves the pick on this device immediately and on the account; a failed account save is retried until it lands. */
+  const persistVoice = (v: VoiceChoice) => {
+    try {
+      localStorage.setItem("mm-voice", v);
+      localStorage.setItem("mm-voice-dirty", "1");
+    } catch {
+      // storage unavailable: the account copy below still persists it
+    }
+    return setVoiceChoice({ data: { choice: v } }).then(
+      (res) => {
+        if (res.ok) {
+          try { localStorage.removeItem("mm-voice-dirty"); } catch { /* storage unavailable */ }
+          void qc.invalidateQueries({ queryKey: ["graph"] });
+        }
+      },
+      () => {},
+    );
+  };
   const serverVoice = useQuery({ queryKey: ["graph"], queryFn: () => getGraph(), staleTime: 60_000 }).data?.voiceChoice;
   const [phase, setPhase] = useState<Phase>("idle");
   const [line, setLine] = useState("");
@@ -105,7 +124,9 @@ export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }
   };
   const stopSpeech = useRef<() => void>(() => {});
   const stopEnergy = useRef<(() => void) | null>(null);
-  const iosSingle = useMemo(() => (typeof window === "undefined" ? false : preferRecognitionOnly()), []);
+  /** iPhone/iPad: the mic is held open and each utterance is recorded + transcribed on the server (SpeechRecognition cannot restart without a tap). */
+  const useRecorder = useMemo(() => (typeof window === "undefined" ? false : isIOSWebKit()), []);
+  const iosSingle = useMemo(() => (typeof window === "undefined" ? false : useRecorder || preferRecognitionOnly()), [useRecorder]);
 
   const turns = useMemo(
     () =>
@@ -128,7 +149,10 @@ export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }
     () =>
       new VoiceSession(
         {
-          createRecognizer: browserRecognizer,
+          createRecognizer: (o, ev) =>
+            useRecorder
+              ? recorderRecognizer(ev, (dataUrl) => transcribeSpeech({ data: { dataUrl } }).then((r) => (r.ok ? r.text : null)).catch(() => null))
+              : browserRecognizer(o, ev),
           process: turns.process,
           cancelSpeech: () => {
             stopSpeech.current();
@@ -163,7 +187,9 @@ export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }
           },
         },
         {
-          silenceMs: VAD_SILENCE_MS,
+          // Recorder mode already spent ~1 s (chunk pause) + transcription before the timer starts: total pause stays 3.5 s.
+          silenceMs: useRecorder ? 1800 : VAD_SILENCE_MS,
+          voiceBargeIn: !useRecorder,
           restartMs: RECOGNIZER_RESTART_MS,
           gapMs: RECOGNIZER_GAP_MS,
           isUserSpeech: (heard, spoken) => !isEchoOf(heard, spoken),
@@ -176,14 +202,28 @@ export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }
           onSpeaking: (on) => live.current.onSpeaking(on),
         },
       ),
-    [turns, iosSingle],
+    [turns, iosSingle, useRecorder],
   );
 
   // The account's saved voice wins on a new device or after a reload (unless the user just picked one).
   useEffect(() => {
     if (!serverVoice || voiceTouched.current) return;
+    let local: string | null = null;
+    let dirty = false;
+    try {
+      local = localStorage.getItem("mm-voice");
+      dirty = localStorage.getItem("mm-voice-dirty") === "1";
+    } catch { /* storage unavailable */ }
+    // A pick the account never received (offline, failed call) is the user's latest choice: it wins and is re-sent.
+    if (dirty && (local === "male" || local === "female")) {
+      setVoice(local);
+      if (local !== serverVoice) void persistVoice(local);
+      else try { localStorage.removeItem("mm-voice-dirty"); } catch { /* storage unavailable */ }
+      return;
+    }
     setVoice(serverVoice);
     try { localStorage.setItem("mm-voice", serverVoice); } catch { /* storage unavailable */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverVoice]);
 
   // Clean teardown on unmount / app switch / sleep.
@@ -201,6 +241,7 @@ export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }
       window.removeEventListener("pagehide", suspend);
       session.stop();
       stopEnergy.current?.();
+      releaseMic();
     };
   }, [session]);
 
@@ -223,6 +264,7 @@ export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }
 
   function talk() {
     primeFromGesture();
+    if (useRecorder) void warmMic().catch(() => {}); // (re)opens the mic inside this tap
     // A tap while the assistant speaks is a barge-in.
     if (session.phase === "speaking") bargedIn.current = true;
     if (session.phase === "speaking") session.bargeIn();
@@ -234,6 +276,7 @@ export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }
     live.current.open = true;
     setOpen(true);
     primeFromGesture();
+    if (useRecorder) void warmMic().catch(() => {}); // the mic stays open for the whole voice session
     session.start(); // microphone opens in the same tap; the assistant never speaks first
     if (!iosSingle) {
       void startEnergyMonitor({
@@ -253,6 +296,7 @@ export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }
     live.current.open = false;
     setOpen(false);
     session.stop();
+    releaseMic();
     stopEnergy.current?.();
     stopEnergy.current = null;
     // Anything recorded is queued for review, never dropped.
@@ -317,14 +361,7 @@ export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }
             onClick={() => {
               voiceTouched.current = true;
               setVoice(v);
-              try {
-                localStorage.setItem("mm-voice", v);
-              } catch {
-                // storage unavailable: the account copy below still persists it
-              }
-              void setVoiceChoice({ data: { choice: v } })
-                .then(() => qc.invalidateQueries({ queryKey: ["graph"] }))
-                .catch(() => {});
+              void persistVoice(v);
             }}
             className={`rounded-full px-2.5 py-1 text-[11px] ${voice === v ? "bg-[#6a2ca8]" : "bg-white/10"}`}
           >

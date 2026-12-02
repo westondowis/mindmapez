@@ -109,6 +109,7 @@ export async function suggestTags(raw: string, existing: string[] = []): Promise
 }
 
 export async function transcribeAudio(dataUrl: string): Promise<string | null> {
+  if (process.env.LLM_API_KEY?.trim()) return transcribeSpeechText(dataUrl);
   const apiKey = process.env.XAI_API_KEY;
   if (!apiKey) return null;
   const comma = dataUrl.indexOf(",");
@@ -194,3 +195,48 @@ export const synthesizeSpeech = createServerFn({ method: "POST" })
     choice: d?.choice === "male" ? ("male" as const) : ("female" as const),
   }))
   .handler(async ({ data }): Promise<SpeechResult> => synthesizeSpeechText(data.text, data.choice));
+
+/**
+ * Speech to text through the configured LLM provider (OpenAI-compatible POST {LLM_BASE_URL}/audio/transcriptions,
+ * key LLM_API_KEY, model LLM_STT_MODEL or whisper-1). XAI is not used. Never throws; null on any failure.
+ */
+export async function transcribeSpeechText(
+  dataUrl: string,
+  env: Record<string, string | undefined> = process.env,
+): Promise<string | null> {
+  const apiKey = env.LLM_API_KEY?.trim();
+  if (!apiKey) return null;
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) return null;
+  const mime = /data:([^;,]+)/.exec(dataUrl.slice(0, comma))?.[1] ?? "audio/mp4";
+  const bytes = Buffer.from(dataUrl.slice(comma + 1), "base64");
+  if (bytes.length < 800 || bytes.length > 6_000_000) return null;
+  const ext = mime.includes("mp4") ? "mp4" : mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : "webm";
+  const baseUrl = (env.LLM_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
+  const form = new FormData();
+  form.append("model", env.LLM_STT_MODEL?.trim() || "whisper-1");
+  form.append("language", "en");
+  form.append("file", new Blob([bytes], { type: mime }), `speech.${ext}`);
+  try {
+    const res = await fetch(`${baseUrl}/audio/transcriptions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as { text?: string };
+    return json.text?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/** One spoken thought recorded on the phone (MediaRecorder), returned as text. */
+export const transcribeSpeech = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .inputValidator((d: { dataUrl: string }) => ({ dataUrl: String(d?.dataUrl ?? "").slice(0, 9_000_000) }))
+  .handler(async ({ data }): Promise<{ ok: true; text: string } | { ok: false }> => {
+    const text = await transcribeSpeechText(data.dataUrl);
+    return text ? { ok: true, text } : { ok: false };
+  });

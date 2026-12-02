@@ -203,7 +203,7 @@ function disposeStrike(strike: Strike, parent: THREE.Object3D | null) {
  * Skipped while the tab is hidden or when the user prefers reduced motion. Lives in the brain's lifted group,
  * so coordinates match the fitted model.
  */
-function NetherLightning({ fitted, handle, reduced }: { fitted: THREE.Object3D; handle: BrainMaterialHandle; reduced: boolean }) {
+function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Object3D; handle: BrainMaterialHandle; reduced: boolean; radii: THREE.Vector3 }) {
   const anchor = useRef<THREE.Group>(null);
   const light = useRef<THREE.PointLight>(null);
   const active = useRef<Strike | null>(null);
@@ -228,7 +228,23 @@ function NetherLightning({ fitted, handle, reduced }: { fitted: THREE.Object3D; 
       const camLocal = group.worldToLocal(camera.position.clone());
       const camAz = Math.atan2(camLocal.z, camLocal.x);
       const caster = new THREE.Raycaster();
-      for (let attempt = 0; attempt < 8; attempt++) {
+      const build = (o: V3, impact: THREE.Vector3, normal: THREE.Vector3) => {
+        const end: V3 = [impact.x, impact.y, impact.z];
+        const main = generateBolt(o, end, 14 + Math.floor(Math.random() * 7), Math.random, 0.07);
+        const forks = generateForks(main, Math.random);
+        const layers: BoltLayer[] = [
+          boltLayer(main, 0.07, "#a855f7", 2.4, 0.22),
+          boltLayer(main, 0.034, "#38bdf8", 3, 0.35),
+          boltLayer(main, 0.016, "#e0f7ff", 3.8, 0.8),
+          boltLayer(main, 0.008, "#ffffff", 5, 1),
+        ];
+        for (const f of forks) {
+          layers.push(boltLayer(f, 0.03, "#a855f7", 2.2, 0.2), boltLayer(f, 0.007, "#e0f7ff", 3.6, 0.85));
+        }
+        layers.forEach((l) => group.add(l.mesh));
+        active.current = { born: performance.now() / 1000, impact, normal, strength, arrived: false, layers };
+      };
+      for (let attempt = 0; attempt < 6; attempt++) {
         const o = pickOrigin(camAz);
         const aim = new THREE.Vector3((Math.random() - 0.5) * 1.0, (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.7);
         const originW = group.localToWorld(new THREE.Vector3(o[0], o[1], o[2]));
@@ -241,23 +257,13 @@ function NetherLightning({ fitted, handle, reduced }: { fitted: THREE.Object3D; 
         const normal = impact.clone().normalize();
         // Only strike what the viewer can see.
         if (normal.dot(camLocal.clone().normalize()) < -0.05) continue;
-
-        const end: V3 = [impact.x, impact.y, impact.z];
-        const main = generateBolt(o, end, 14 + Math.floor(Math.random() * 7), Math.random, 0.07);
-        const forks = generateForks(main, Math.random);
-        const layers: BoltLayer[] = [
-          boltLayer(main, 0.034, "#a855f7", 2.2, 0.2),
-          boltLayer(main, 0.018, "#38bdf8", 2.8, 0.32),
-          boltLayer(main, 0.0095, "#e0f7ff", 3.6, 0.75),
-          boltLayer(main, 0.0042, "#ffffff", 5, 1),
-        ];
-        for (const f of forks) {
-          layers.push(boltLayer(f, 0.014, "#a855f7", 2.2, 0.18), boltLayer(f, 0.0042, "#e0f7ff", 3.4, 0.8));
-        }
-        layers.forEach((l) => group.add(l.mesh));
-        active.current = { born: performance.now() / 1000, impact, normal, strength, arrived: false, layers };
-        return;
+        return build(o, impact, normal);
       }
+      // The ray test found nothing usable (or the mesh could not be hit): still strike, on the fitted ellipsoid.
+      const o = pickOrigin(camAz);
+      const dir = new THREE.Vector3(o[0], o[1], o[2]).normalize().lerp(camLocal.clone().normalize(), 0.35).normalize();
+      const impact = dir.clone().multiply(radii).multiplyScalar(0.98);
+      build(o, impact, dir.clone());
     };
 
     const fire = () => {
@@ -268,13 +274,17 @@ function NetherLightning({ fitted, handle, reduced }: { fitted: THREE.Object3D; 
       timer = window.setTimeout(fire, nextStrikeDelay());
     };
     timer = window.setTimeout(fire, firstStrikeDelay());
+    // Tap the version label (or dispatch "mindmeld:strike") to fire one on demand.
+    const manual = () => { if (!active.current) start(1); };
+    window.addEventListener("mindmeld:strike", manual);
 
     return () => {
       dead = true;
+      window.removeEventListener("mindmeld:strike", manual);
       if (timer !== undefined) window.clearTimeout(timer);
       clear();
     };
-  }, [reduced, camera, fitted]);
+  }, [reduced, camera, fitted, radii]);
 
   useFrame(() => {
     const s = active.current;
@@ -600,7 +610,7 @@ function BrainModel({
     <group ref={pickRoot} position={[0, guide ? GUIDE_LIFT : BRAIN_LIFT, 0]}>
       <primitive object={fitted} />
       <Quiet>
-        <NetherLightning fitted={fitted} handle={handle} reduced={reduced} />
+        <NetherLightning fitted={fitted} handle={handle} reduced={reduced} radii={radii} />
       </Quiet>
       {pins.map(({ sector, pos, label }) => {
         const hot = hover === sector.id || spotlightId === sector.id;
@@ -834,9 +844,14 @@ export function BrainOverview({
           );
         })}
       </div>
-      <div className="pointer-events-none absolute left-3 top-2 z-10 text-[10px] tracking-wide text-white/35">
+      <button
+        type="button"
+        onClick={() => window.dispatchEvent(new Event("mindmeld:strike"))}
+        className="pointer-events-auto absolute left-3 top-2 z-10 min-h-8 text-[10px] tracking-wide text-white/35"
+        aria-label={`Build ${BRAIN_BUILD}. Tap to trigger a lightning strike.`}
+      >
         {BRAIN_BUILD}
-      </div>
+      </button>
       <VoicePanel onSpeaking={setSpeaking} />
       {speaking ? <div className="pointer-events-none absolute inset-0 z-10 animate-pulse bg-[#6a2ca8]/15" /> : null}
       <div className="pointer-events-none absolute right-3 top-3 z-20 flex flex-row gap-2 md:right-5 md:top-1/2 md:-translate-y-1/2 md:flex-col">

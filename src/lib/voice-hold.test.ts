@@ -185,3 +185,29 @@ describe("iOS single-utterance sessions", () => {
     assert.deepEqual(h.processed, ["keep this"]);
   });
 });
+
+import { VoiceSession as HoldSession, type RecognizerEvents as HoldEvents } from "./voice-session.ts";
+import hold from "node:test";
+import holdAssert from "node:assert/strict";
+
+hold("recorder mode: speech activity holds the pause timer, and an untranscribed hold still sends", async () => {
+  let ev: HoldEvents | null = null;
+  const processed: string[] = [];
+  const s = new HoldSession(
+    {
+      createRecognizer: (_o, e) => { ev = e; return { start() {}, stop() {}, abort() {} }; },
+      speak: (_t, cb) => { cb.onStart(); cb.onEnd(); },
+      cancelSpeech: () => {},
+      process: async (t) => { processed.push(t); return "ok"; },
+    },
+    { silenceMs: 60, restartMs: 5, iosSingle: true, isContinuous: () => false, onPhase: () => {}, voiceBargeIn: false },
+  );
+  s.start();
+  ev!.onResult([{ text: "first part", final: true }]);
+  ev!.onActivity?.(true); // user keeps talking: timer must not fire
+  await new Promise((r) => setTimeout(r, 120));
+  holdAssert.equal(processed.length, 0);
+  ev!.onEnd(); // chunk ended, nothing new transcribed: held text must still be sent
+  await new Promise((r) => setTimeout(r, 160));
+  holdAssert.deepEqual(processed, ["first part"]);
+});
