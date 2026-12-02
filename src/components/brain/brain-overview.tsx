@@ -213,11 +213,12 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
   const active = useRef<Strike | null>(null);
   const camera = useThree((s) => s.camera);
 
-  useEffect(() => {
-    let timer: number | undefined;
-    let dead = false;
-    let first = true;
+  /** Latest start() for the frame loop; the schedule lives in useFrame so effect re-runs or throttled timers can never stop it. */
+  const startRef = useRef<(strength: number) => void>(() => {});
+  const nextAt = useRef<number | null>(null);
+  const firstDone = useRef(false);
 
+  useEffect(() => {
     const clear = () => {
       if (active.current) disposeStrike(active.current, anchor.current);
       active.current = null;
@@ -269,27 +270,34 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
       build(o, impact, dir.clone());
     };
 
-    const fire = () => {
-      if (dead) return;
-      const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
-      if (!hidden && !active.current) start(first ? 0.65 : 1);
-      first = false;
-      timer = window.setTimeout(fire, nextStrikeDelay());
-    };
-    if (!reduced) timer = window.setTimeout(fire, firstStrikeDelay());
+    startRef.current = start;
     // Tap the version label (or dispatch "mindmeld:strike") to fire one on demand.
     const manual = () => { if (!active.current) start(1); };
     window.addEventListener("mindmeld:strike", manual);
 
     return () => {
-      dead = true;
       window.removeEventListener("mindmeld:strike", manual);
-      if (timer !== undefined) window.clearTimeout(timer);
+      startRef.current = () => {};
       clear();
     };
   }, [reduced, camera, fitted, radii]);
 
   useFrame(() => {
+    // Idle scheduler: first strike 3-5 s after entering the view, then one every 5-25 s. Skipped (and retried soon)
+    // while the tab is hidden; off entirely under reduced motion.
+    if (!reduced) {
+      const now = performance.now();
+      if (nextAt.current === null) nextAt.current = now + firstStrikeDelay();
+      else if (now >= nextAt.current && !active.current) {
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+          nextAt.current = now + 2000;
+        } else {
+          startRef.current(firstDone.current ? 1 : 0.85);
+          firstDone.current = true;
+          nextAt.current = now + nextStrikeDelay();
+        }
+      }
+    }
     const s = active.current;
     if (!s) return;
     const t = performance.now() / 1000 - s.born;
