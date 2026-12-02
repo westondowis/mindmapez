@@ -18,7 +18,7 @@ import { primaryBranches, SECTOR_INSIGHT, sectorTitle, type BrainSector, type Br
 import type { Concept } from "@/lib/types";
 import { canvasNdc, owningSector, brainIntersections } from "@/lib/brain-picking";
 import { BRAIN_BUILD, createBrainMaterial, type BrainMaterialHandle } from "./brain-material";
-import { firstStrikeDelay, generateBolt, generateForks, nextStrikeDelay, pickOrigin, strikeEnvelope, STRIKE_DURATION, STRIKE_GROW, type V3 } from "@/lib/lightning";
+import { buildTube, firstStrikeDelay, generateBolt, generateForks, nextStrikeDelay, pickOrigin, strikeEnvelope, STRIKE_DURATION, STRIKE_GROW, type V3 } from "@/lib/lightning";
 import { EmojiGlyph } from "@/components/emoji-glyph";
 
 const MIN_DIST = 1.35;
@@ -163,19 +163,23 @@ function useReducedMotion() {
 /** Brain-shader space is the fitted space divided by the fit size (1.7), same as setHot callers use. */
 const SHADER_FIT = 1.7;
 
+const TUBE_RADIAL = 5;
+
 type BoltLayer = { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; base: THREE.Color; hdr: number; opacity: number; indexCount: number };
 type Strike = { born: number; impact: THREE.Vector3; normal: THREE.Vector3; strength: number; arrived: boolean; layers: BoltLayer[] };
 
 function boltLayer(points: V3[], radius: number, color: string, hdr: number, opacity: number): BoltLayer {
-  const curve = new THREE.CatmullRomCurve3(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])), false, "catmullrom", 0);
-  const tubular = (points.length - 1) * 3;
-  const geo = new THREE.TubeGeometry(curve, tubular, radius, 5, false);
+  const { positions, indices } = buildTube(points, radius, TUBE_RADIAL);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  geo.setIndex(indices);
   const base = new THREE.Color(color);
   const mat = new THREE.MeshBasicMaterial({
     color: base.clone(),
     transparent: true,
     opacity,
     blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
     depthWrite: false,
     toneMapped: false,
   });
@@ -184,7 +188,7 @@ function boltLayer(points: V3[], radius: number, color: string, hdr: number, opa
   mesh.renderOrder = 20;
   mesh.raycast = () => {};
   geo.setDrawRange(0, 0);
-  return { mesh, mat, base, hdr, opacity, indexCount: geo.index ? geo.index.count : 0 };
+  return { mesh, mat, base, hdr, opacity, indexCount: indices.length };
 }
 
 /** Free every GPU resource of one strike. */
@@ -210,7 +214,6 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
   const camera = useThree((s) => s.camera);
 
   useEffect(() => {
-    if (reduced) return;
     let timer: number | undefined;
     let dead = false;
     let first = true;
@@ -273,7 +276,7 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
       first = false;
       timer = window.setTimeout(fire, nextStrikeDelay());
     };
-    timer = window.setTimeout(fire, firstStrikeDelay());
+    if (!reduced) timer = window.setTimeout(fire, firstStrikeDelay());
     // Tap the version label (or dispatch "mindmeld:strike") to fire one on demand.
     const manual = () => { if (!active.current) start(1); };
     window.addEventListener("mindmeld:strike", manual);
@@ -299,10 +302,8 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
     for (const l of s.layers) {
       l.mat.color.copy(l.base).multiplyScalar(l.hdr * level);
       l.mat.opacity = l.opacity * Math.min(1, level * 1.6);
-      const geo = l.mesh.geometry;
-      const per = 5 * 6;
-      const tubular = (geo.index ? geo.index.count : 0) / per;
-      geo.setDrawRange(0, Math.floor(grow * tubular) * per);
+      const per = TUBE_RADIAL * 6;
+      l.mesh.geometry.setDrawRange(0, Math.ceil(grow * (l.indexCount / per)) * per);
     }
     const pl = light.current;
     if (pl) {
@@ -851,6 +852,7 @@ export function BrainOverview({
         aria-label={`Build ${BRAIN_BUILD}. Tap to trigger a lightning strike.`}
       >
         {BRAIN_BUILD}
+        {reduced ? " · motion reduced" : ""}
       </button>
       <VoicePanel onSpeaking={setSpeaking} />
       {speaking ? <div className="pointer-events-none absolute inset-0 z-10 animate-pulse bg-[#6a2ca8]/15" /> : null}

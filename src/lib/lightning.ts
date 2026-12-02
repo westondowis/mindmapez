@@ -122,3 +122,46 @@ export function pickOrigin(camAzimuth: number, rng: Rng = Math.random): V3 {
   const R = 3.8 + rng() * 0.7;
   return [Math.cos(az) * r * R, y * R, Math.sin(az) * r * R];
 }
+
+/**
+ * Triangle tube around a polyline, built with parallel-transported frames (no Frenet frames, no curve
+ * tangents, so jagged bolts can never collapse to zero thickness or NaN). Index count is (points-1)*radial*6,
+ * so revealing the first k segments is drawRange(0, k*radial*6).
+ */
+export function buildTube(points: V3[], radius: number, radial = 5): { positions: number[]; indices: number[] } {
+  const n = points.length;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  if (n < 2) return { positions, indices };
+  const tangent = (i: number): V3 => norm(sub(points[Math.min(n - 1, i + 1)]!, points[Math.max(0, i - 1)]!));
+  let nrm: V3 | null = null;
+  for (let i = 0; i < n; i++) {
+    const t = tangent(i);
+    if (!nrm) {
+      const helper: V3 = Math.abs(t[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+      nrm = norm(cross(t, helper));
+    } else {
+      const d = nrm[0] * t[0] + nrm[1] * t[1] + nrm[2] * t[2];
+      const proj: V3 = [nrm[0] - t[0] * d, nrm[1] - t[1] * d, nrm[2] - t[2] * d];
+      nrm = len(proj) > 1e-6 ? norm(proj) : nrm;
+    }
+    const bin = norm(cross(t, nrm));
+    const p = points[i]!;
+    for (let j = 0; j < radial; j++) {
+      const a = (j / radial) * Math.PI * 2;
+      const c = Math.cos(a) * radius;
+      const sn = Math.sin(a) * radius;
+      positions.push(p[0] + nrm[0] * c + bin[0] * sn, p[1] + nrm[1] * c + bin[1] * sn, p[2] + nrm[2] * c + bin[2] * sn);
+    }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    for (let j = 0; j < radial; j++) {
+      const a = i * radial + j;
+      const b = i * radial + ((j + 1) % radial);
+      const c = (i + 1) * radial + j;
+      const d = (i + 1) * radial + ((j + 1) % radial);
+      indices.push(a, b, c, b, d, c);
+    }
+  }
+  return { positions, indices };
+}

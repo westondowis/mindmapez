@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { firstStrikeDelay, generateBolt, generateForks, nextStrikeDelay, pickOrigin, strikeEnvelope, STRIKE_DURATION, type V3 } from "./lightning.ts";
+import { buildTube, firstStrikeDelay, generateBolt, generateForks, nextStrikeDelay, pickOrigin, strikeEnvelope, STRIKE_DURATION, type V3 } from "./lightning.ts";
 
 const seeded = (seed = 7) => () => {
   seed = (seed * 16807) % 2147483647;
@@ -53,5 +53,19 @@ test("scheduler ranges and origin radius", () => {
     const o = pickOrigin(0.4, seeded(i + 1));
     const r = Math.hypot(...o);
     assert.ok(r >= 3.79 && r <= 4.51 && o[1] > 0);
+  }
+});
+
+test("tube keeps real thickness and finite vertices on a jagged bolt", () => {
+  const pts = generateBolt([3, 3, 1], [0.3, 0.2, 0.1], 16, seeded(5));
+  const { positions, indices } = buildTube(pts, 0.01, 5);
+  assert.equal(indices.length, 16 * 5 * 6);
+  assert.ok(positions.every(Number.isFinite));
+  for (let i = 0; i < pts.length; i++) {
+    for (let j = 0; j < 5; j++) {
+      const k = (i * 5 + j) * 3;
+      const d = Math.hypot(positions[k]! - pts[i]![0], positions[k + 1]! - pts[i]![1], positions[k + 2]! - pts[i]![2]);
+      assert.ok(Math.abs(d - 0.01) < 1e-9, `ring ${i} radius ${d}`);
+    }
   }
 });
