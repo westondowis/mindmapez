@@ -11,8 +11,9 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v5.55: lightning visible (side-on bolts, thicker, ellipsoid fallback, tap version to test); iPhone continuous voice records+transcribes on the server; voice choice retries until saved.
 // v5.56: lightning bolts were invisible (zero-thickness tubes from zero-tangent curves); own tube builder, double-sided.
 // v5.57: lightning schedule runs in the frame loop (timer-free) so automatic strikes fire; manual tap kept.
+// v5.58: idle lightning dispatches the same event as the version-label tap, on a timer in BrainOverview; reduced motion gets softer, rarer strikes instead of none.
 // v5.49: /api/version reports this value from the server so a publish can be checked without the UI.
-export const BRAIN_BUILD = "v5.57";
+export const BRAIN_BUILD = "v5.58";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;

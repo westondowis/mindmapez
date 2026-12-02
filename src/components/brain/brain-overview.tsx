@@ -213,10 +213,8 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
   const active = useRef<Strike | null>(null);
   const camera = useThree((s) => s.camera);
 
-  /** Latest start() for the frame loop; the schedule lives in useFrame so effect re-runs or throttled timers can never stop it. */
+  /** Latest start(), also reachable through the "mindmeld:strike" window event (the version-label tap and the idle scheduler both use it). */
   const startRef = useRef<(strength: number) => void>(() => {});
-  const nextAt = useRef<number | null>(null);
-  const firstDone = useRef(false);
 
   useEffect(() => {
     const clear = () => {
@@ -272,7 +270,10 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
 
     startRef.current = start;
     // Tap the version label (or dispatch "mindmeld:strike") to fire one on demand.
-    const manual = () => { if (!active.current) start(1); };
+    const manual = (e: Event) => {
+      const strength = (e as CustomEvent<{ strength?: number }>).detail?.strength;
+      if (!active.current) start(typeof strength === "number" ? strength : 1);
+    };
     window.addEventListener("mindmeld:strike", manual);
 
     return () => {
@@ -283,21 +284,6 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
   }, [reduced, camera, fitted, radii]);
 
   useFrame(() => {
-    // Idle scheduler: first strike 3-5 s after entering the view, then one every 5-25 s. Skipped (and retried soon)
-    // while the tab is hidden; off entirely under reduced motion.
-    if (!reduced) {
-      const now = performance.now();
-      if (nextAt.current === null) nextAt.current = now + firstStrikeDelay();
-      else if (now >= nextAt.current && !active.current) {
-        if (typeof document !== "undefined" && document.visibilityState === "hidden") {
-          nextAt.current = now + 2000;
-        } else {
-          startRef.current(firstDone.current ? 1 : 0.85);
-          firstDone.current = true;
-          nextAt.current = now + nextStrikeDelay();
-        }
-      }
-    }
     const s = active.current;
     if (!s) return;
     const t = performance.now() / 1000 - s.born;
@@ -745,6 +731,28 @@ export function BrainOverview({
     if (!sector) return null;
     return anchors.current[sector.id]?.clone() ?? sectorPoint(sector, 1);
   }, [fly, sectors]);
+
+  // Idle lightning: exactly what a tap on the version label does, fired on a randomized schedule
+  // (first 3-5 s after entering the view, then every 5-25 s). Retries shortly while the tab is hidden.
+  // Reduced motion keeps the strikes but softer (single dim pulse) and rarer.
+  useEffect(() => {
+    let timer: number | undefined;
+    let first = true;
+    const fire = () => {
+      const hidden = typeof document !== "undefined" && document.visibilityState === "hidden";
+      if (hidden) {
+        timer = window.setTimeout(fire, 2000);
+        return;
+      }
+      window.dispatchEvent(new CustomEvent("mindmeld:strike", { detail: { strength: reduced ? 0.45 : first ? 0.85 : 1 } }));
+      first = false;
+      timer = window.setTimeout(fire, nextStrikeDelay() + (reduced ? 10000 : 0));
+    };
+    timer = window.setTimeout(fire, firstStrikeDelay());
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [reduced]);
 
   function pick(id: BrainSectorId) {
     if (guide && onGuidePick) {
