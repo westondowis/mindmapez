@@ -1188,6 +1188,7 @@ export function MeshCanvas({
         <BrainOverview
           concepts={graph.concepts}
           sectors={sectors}
+          sectorStats={graph.sectorStats}
           spotlightId={guide ? (spotlightId ?? "frontal") : null}
           guide={guide}
           onGuidePick={onGuidePick}

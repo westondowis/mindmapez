@@ -14,8 +14,11 @@ import {
   type ReactNode,
 } from "react";
 import * as THREE from "three";
-import { primaryBranches, SECTOR_INSIGHT, sectorTitle, type BrainSector, type BrainSectorId } from "@/lib/brain";
+import { sectorTitle, type BrainSector, type BrainSectorId } from "@/lib/brain";
 import type { Concept } from "@/lib/types";
+import type { SectorStats } from "@/lib/sector-stats";
+import { withSectorStats } from "@/lib/sector-dock";
+import { SectorDock } from "./sector-dock";
 import { canvasNdc, owningSector, brainIntersections } from "@/lib/brain-picking";
 import { BRAIN_BUILD, createBrainMaterial, type BrainMaterialHandle } from "./brain-material";
 import { buildTube, firstStrikeDelay, generateBolt, generateForks, nextStrikeDelay, pickOrigin, strikeEnvelope, STRIKE_DURATION, STRIKE_GROW, type V3 } from "@/lib/lightning";
@@ -709,6 +712,7 @@ function CameraRig({
 export function BrainOverview({
   concepts,
   sectors,
+  sectorStats,
   spotlightId,
   guide = false,
   onOpenSector,
@@ -716,6 +720,8 @@ export function BrainOverview({
 }: {
   concepts: Concept[];
   sectors: BrainSector[];
+  /** Per-sector description, counts and top tags from getGraph (dock overview card). */
+  sectorStats?: SectorStats[];
   spotlightId?: string | null;
   guide?: boolean;
   onOpenSector: (id: BrainSectorId) => void;
@@ -732,6 +738,8 @@ export function BrainOverview({
   const [hovered, setHovered] = useState<BrainSectorId | null>(null);
   const [speaking, setSpeaking] = useState(false);
   const pending = useRef<BrainSectorId | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const dockSectors = useMemo(() => withSectorStats(sectors, sectorStats, concepts), [sectors, sectorStats, concepts]);
   const flyTarget = useMemo(() => {
     const sector = sectors.find((s) => s.id === fly);
     if (!sector) return null;
@@ -804,10 +812,8 @@ export function BrainOverview({
     setFly(null);
   }
 
-  void primaryBranches;
-
   return (
-    <div className="absolute inset-0 bg-black">
+    <div ref={rootRef} className="absolute inset-0 bg-black">
       <Canvas
         camera={{ position: [HOME.x, HOME.y, HOME.z], fov: 42 }}
         dpr={[1, 1.5]}
@@ -900,30 +906,16 @@ export function BrainOverview({
         </button>
       </div>
 
-      <div className="above-bottom-nav pointer-events-none absolute inset-x-2 z-20 md:inset-x-auto md:bottom-3 md:left-1/2 md:w-[min(100%-2rem,30rem)] md:-translate-x-1/2">
-        {hovered ? (
-          <div className="mb-1.5 rounded-xl border border-[#6a2ca8]/40 bg-black/75 px-3 py-2 backdrop-blur-md">
-            <p className="text-sm font-medium text-white">{sectors.find((x) => x.id === hovered)?.label}</p>
-            <p className="truncate text-[11px] text-[#c9b6ff]">
-              {primaryBranches(concepts, hovered).slice(0, 3).map((b) => b.name).join(" · ") || sectors.find((x) => x.id === hovered)?.kicker}
-            </p>
-            <p className="mt-0.5 text-[11px] leading-snug text-white/75">{SECTOR_INSIGHT[hovered].handles}</p>
-          </div>
-        ) : null}
-        <div className="flex gap-1 overflow-x-auto pb-1 scrollbar-none">
-          {sectors.map((sector) => (
-            <button
-              key={sector.id}
-              type="button"
-              onClick={() => pick(sector.id)}
-              onPointerEnter={() => setHovered(sector.id)}
-              className={`pointer-events-auto shrink-0 rounded-full px-2.5 py-1.5 text-[11px] ${hovered === sector.id ? "bg-[#6a2ca8] text-white" : "bg-black/55 text-white/85"}`}
-            >
-              {(() => { const t = sectorTitle(sector); return <>{t.anatomy} <EmojiGlyph value={t.emoji} />{t.renamed ? ` ${t.short}` : null}</>; })()}
-            </button>
-          ))}
-        </div>
-      </div>
+      <SectorDock
+        sectors={dockSectors}
+        concepts={concepts}
+        hovered={hovered}
+        reduced={reduced}
+        rootRef={rootRef}
+        setHot={setHovered}
+        onEnter={pick}
+        clearFab={!guide}
+      />
     </div>
   );
 }
