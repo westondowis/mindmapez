@@ -72,7 +72,14 @@ const LABEL: Record<Phase, string> = {
   error: "Try again",
 };
 
-export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }) {
+export function VoicePanel({
+  onSpeaking,
+  onActiveChange,
+}: {
+  onSpeaking: (on: boolean) => void;
+  /** True while voice mode is open or listening, thinking or speaking (ambient sound stays quiet). */
+  onActiveChange?: (active: boolean) => void;
+}) {
   const qc = useQueryClient();
   const pending = useQuery({ queryKey: ["reviews"], queryFn: () => listReviews() }).data?.length ?? 0;
   const [open, setOpen] = useState(false);
@@ -109,6 +116,13 @@ export function VoicePanel({ onSpeaking }: { onSpeaking: (on: boolean) => void }
   const [continuous, setContinuous] = useState(true);
   const live = useRef({ voice, continuous, open, onSpeaking });
   live.current = { voice, continuous, open, onSpeaking };
+  const voiceActive = open || phase === "listening" || phase === "thinking" || phase === "speaking";
+  const reportActive = useRef(onActiveChange);
+  reportActive.current = onActiveChange;
+  useEffect(() => {
+    reportActive.current?.(voiceActive);
+  }, [voiceActive]);
+  useEffect(() => () => reportActive.current?.(false), []);
   const bargedIn = useRef(false);
   const silentAudio = useRef<HTMLAudioElement | null>(null);
   const speakToken = useRef(0);

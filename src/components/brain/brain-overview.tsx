@@ -2,7 +2,7 @@ import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Line, OrbitControls, Stars, useGLTF } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
 import { VoicePanel } from "@/components/brain/voice-panel";
-import { Minus, Plus, RotateCcw } from "lucide-react";
+import { Minus, Plus, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import {
   Component,
   useCallback,
@@ -19,6 +19,7 @@ import type { Concept } from "@/lib/types";
 import type { SectorStats } from "@/lib/sector-stats";
 import { withSectorStats } from "@/lib/sector-dock";
 import { SectorDock } from "./sector-dock";
+import { armAmbientAudio, holdAmbientAudio, playDistantThunder, readAmbientSfx, setThunderGate, writeAmbientSfx } from "@/lib/nether-audio";
 import { canvasNdc, owningSector, brainIntersections } from "@/lib/brain-picking";
 import { BRAIN_BUILD, createBrainMaterial, type BrainMaterialHandle } from "./brain-material";
 import { buildTube, firstStrikeDelay, generateBolt, generateForks, nextStrikeDelay, pickOrigin, strikeEnvelope, STRIKE_DURATION, STRIKE_GROW, type V3 } from "@/lib/lightning";
@@ -296,6 +297,8 @@ function NetherLightning({ fitted, handle, reduced, radii }: { fitted: THREE.Obj
       if (!s.arrived && t >= STRIKE_GROW) {
         s.arrived = true;
         handle.triggerStrike(s.impact.clone().divideScalar(SHADER_FIT), s.strength);
+        // Distant rumble a beat after the flash (skipped when muted, in voice mode, hidden, or media plays).
+        playDistantThunder(s.strength);
       }
       const level = (t < STRIKE_GROW ? 1 : strikeEnvelope(t - STRIKE_GROW)) * s.strength;
       for (const l of s.layers) {
@@ -737,6 +740,9 @@ export function BrainOverview({
   const [fly, setFly] = useState<BrainSectorId | null>(null);
   const [hovered, setHovered] = useState<BrainSectorId | null>(null);
   const [speaking, setSpeaking] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
+  // Ambient thunder on/off; read after mount so the server render and first paint agree.
+  const [sfxOn, setSfxOn] = useState(true);
   const pending = useRef<BrainSectorId | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const dockSectors = useMemo(() => withSectorStats(sectors, sectorStats, concepts), [sectors, sectorStats, concepts]);
@@ -777,6 +783,22 @@ export function BrainOverview({
       bursts.forEach((t) => window.clearTimeout(t));
     };
   }, [reduced]);
+
+  useEffect(() => {
+    setSfxOn(readAmbientSfx());
+    armAmbientAudio();
+    return () => holdAmbientAudio(true);
+  }, []);
+  useEffect(() => {
+    setThunderGate({ muted: !sfxOn, voiceActive });
+    holdAmbientAudio(!sfxOn || voiceActive);
+  }, [sfxOn, voiceActive]);
+
+  function toggleSfx() {
+    const next = !sfxOn;
+    writeAmbientSfx(next);
+    setSfxOn(next);
+  }
 
   function pick(id: BrainSectorId) {
     if (guide && onGuidePick) {
@@ -892,7 +914,7 @@ export function BrainOverview({
         {BRAIN_BUILD}
         {reduced ? " · motion reduced" : ""}
       </button>
-      <VoicePanel onSpeaking={setSpeaking} />
+      <VoicePanel onSpeaking={setSpeaking} onActiveChange={setVoiceActive} />
       {speaking ? <div className="pointer-events-none absolute inset-0 z-10 animate-pulse bg-[#6a2ca8]/15" /> : null}
       <div className="pointer-events-none absolute right-3 top-3 z-20 flex flex-row gap-2 md:right-5 md:top-1/2 md:-translate-y-1/2 md:flex-col">
         <button type="button" className="brain-ctrl pointer-events-auto" aria-label="Zoom in" onClick={() => zoomBy(0.82)}>
@@ -903,6 +925,17 @@ export function BrainOverview({
         </button>
         <button type="button" className="brain-ctrl pointer-events-auto" aria-label="Reset view" onClick={reset}>
           <RotateCcw className="size-4" />
+        </button>
+        <button
+          type="button"
+          className="brain-ctrl pointer-events-auto text-white/70 hover:text-white"
+          aria-label={sfxOn ? "Mute ambient thunder" : "Unmute ambient thunder"}
+          aria-pressed={sfxOn}
+          title={sfxOn ? "Ambient sound on" : "Ambient sound off"}
+          data-testid="ambient-sfx-toggle"
+          onClick={toggleSfx}
+        >
+          {sfxOn ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
         </button>
       </div>
 
