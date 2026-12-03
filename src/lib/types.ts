@@ -1,4 +1,5 @@
 import type { BrainSector } from "@/lib/brain";
+import type { SectorStats } from "@/lib/sector-stats";
 import type { JsonObject, ViewerType } from "@/lib/digestion/viewer-types";
 
 export const MEMORY_TYPES = [
@@ -155,6 +156,8 @@ export type GraphPayload = {
   /** Saved spoken voice; null until the server has returned settings. */
   voiceChoice?: "male" | "female";
   sectors: BrainSector[];
+  /** Per-sector counts, description and top tags for the overview dock (absent in older cached payloads). */
+  sectorStats?: SectorStats[];
 };
 
 export type DashboardStats = {

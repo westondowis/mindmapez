@@ -13,6 +13,7 @@ import { cacheDocumentDigest, documentForDigest, parseDigestReply, saveArtifactS
 import { inlineMediaOrNull, validateViewerFields, type JsonObject, type ViewerType } from "@/lib/digestion/viewer-types";
 import type { Sql } from "@/lib/db";
 import { buildSuggestionReason, sharedConceptNames } from "@/lib/suggestion-reason";
+import { loadSectorStats } from "@/lib/sector-stats";
 import { mapConcept, mapConnection, mapMemory, mapMemorySummary, memoryDetailColumns, memorySummaryColumns, type MemoryRow } from "./map";
 import { ensureUserSettings } from "./seed";
 
@@ -460,6 +461,10 @@ export const getGraph = createServerFn({ method: "GET" })
     const voiceCount = memories.filter((m) => m.memory_type === "voice").length;
     const accepted = connections.filter((c) => c.status === "accepted");
     const me = settings[0]?.display_name?.trim() || "ME";
+    const mappedConcepts = concepts.map(mapConcept);
+    const sectors = mergeSectors(parseSectorOverrides(settings[0]?.brain_sectors_json));
+    // Six small objects for the overview dock (counts + top 3 tags), from id-only queries.
+    const sectorStats = await loadSectorStats(sql, context.userId, sectors, mappedConcepts);
     return {
       displayName: me,
       onboarded: Boolean(settings[0]?.onboarded),
@@ -467,13 +472,14 @@ export const getGraph = createServerFn({ method: "GET" })
       memoryCount: memories.length,
       voiceCount,
       connectionCount: accepted.length,
-      concepts: concepts.map(mapConcept),
+      concepts: mappedConcepts,
       memories: memories.map(mapMemorySummary),
       connections: accepted.map(mapConnection),
       suggested: connections.filter((c) => c.status === "suggested").map(mapConnection),
       lastSavedAt: settings[0]?.last_saved_at ?? null,
       voiceChoice: (settings[0]?.voice_choice === "male" ? "male" : "female") as "male" | "female",
-      sectors: mergeSectors(parseSectorOverrides(settings[0]?.brain_sectors_json)),
+      sectors,
+      sectorStats,
     };
   });
 
