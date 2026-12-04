@@ -40,7 +40,7 @@ test("selection cannot resize the canvas or queue focus auto-panning", () => {
 
 test("Level 1 reuses the deeper up-arrow renderer and the overview reset action", () => {
   const source = readFileSync(new URL("./mesh-canvas.tsx", import.meta.url), "utf8");
-  assert.match(source, /name: "Brain Overview", emoji: "⬆️", count: 0, isMoveUp: true/);
+  assert.match(source, /portalLabel\(\{ inSector: true, branchId: null/);
   assert.match(source, /if \(up\.overview\) \{ goOverview\(\); return; \}/);
   assert.match(source, /function goOverview\(\) \{[\s\S]*?setSectorId\(null\);[\s\S]*?setBranchId\(null\);[\s\S]*?setSelectedId\(null\);/);
 });

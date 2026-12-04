@@ -9,6 +9,8 @@ import { BRANCH_RADIUS, MEMORY_BOX, pointOnRing, type MemoryRoute } from "@/lib/
 import type { NodeKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { EmojiGlyph } from "@/components/emoji-glyph";
+import { BlackHoleReturnPortal } from "./black-hole-portal";
+import { BranchFlowEdge } from "./branch-edge";
 import { ExplainButton } from "@/components/explain-sheet";
 
 export type MeNodeData = { label: string; selected?: boolean };
@@ -469,4 +471,7 @@ export const nodeTypes = {
   sector: SectorHubNode,
   concept: ConceptNode,
   memory: MemoryNode,
+  portal: BlackHoleReturnPortal,
 };
+
+export const edgeTypes = { branchFlow: BranchFlowEdge };

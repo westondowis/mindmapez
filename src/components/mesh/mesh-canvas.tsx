@@ -72,7 +72,11 @@ import {
   tierFor,
   translateRoute,
 } from "@/lib/synapse-route";
-import { nodeTypes } from "./nodes";
+import { edgeTypes, nodeTypes } from "./nodes";
+import { PORTAL_EVENT } from "./black-hole-portal";
+import { runPortalWarp } from "./portal-warp";
+import { portalLabel } from "@/lib/portal-warp";
+import { childBelowParent } from "@/lib/branch-edge";
 import { GraphSearchDialog } from "./graph-search";
 import { BranchDetailOverlay } from "./branch-detail-overlay";
 import { DETAIL_CLOSED, centerYAbovePanel, isDoubleTap, selectDetail, toggleDetail, type DetailState, type Tap } from "@/lib/branch-detail-state";
@@ -312,8 +316,15 @@ function toBranchElements(
       draggable: false,
     });
     nodes.push({
-      id: "__move_up__", type: "concept", position: { x: 0, y: -200 }, draggable: false,
-      data: { name: "Brain Overview", emoji: "⬆️", count: 0, isMoveUp: true },
+      id: "__move_up__", type: "portal", position: { x: 0, y: -230 }, draggable: false,
+      data: { label: portalLabel({ inSector: true, branchId: null, parentName: null, sectorName: sector.label }) },
+    });
+    edges.push({
+      id: "move-up-tether",
+      source: "__move_up__",
+      target: SECTOR_HUB,
+      type: "branchFlow",
+      style: { stroke: "rgb(168 85 247 / 55%)", strokeWidth: 1.4, strokeDasharray: "5 6" },
     });
     const primaries = childrenOf(graph.concepts, null, sectorId);
     primaries.forEach((c, i) => {
@@ -344,6 +355,8 @@ function toBranchElements(
         id: `hub-${c.id}`,
         source: SECTOR_HUB,
         target: c.id,
+        type: "branchFlow",
+        data: { pulse: selectedId === c.id },
         style: {
           stroke: selectedId === c.id ? "rgb(249 197 75 / 70%)" : "rgb(136 187 216 / 45%)",
           strokeWidth: selectedId === c.id ? 2.6 : 1.6,
@@ -411,23 +424,20 @@ function toBranchElements(
     },
   });
   const currentPos = nodes.find((n) => n.id === current.id)?.position ?? { x: 0, y: 0 };
+  const parentName = current.parentId ? (graph.concepts.find((c) => c.id === current.parentId)?.name ?? null) : null;
   nodes.push({
     id: "__move_up__",
-    type: "concept",
-    position: { x: currentPos.x, y: currentPos.y - 200 },
+    type: "portal",
+    position: { x: currentPos.x, y: currentPos.y - 230 },
     draggable: false,
-    data: {
-      name: "Move Up Branch",
-      emoji: "⬆️",
-      count: 0,
-      isMoveUp: true,
-    },
+    data: { label: portalLabel({ inSector: true, branchId: current.id, parentName, sectorName: sector.label }) },
   });
   edges.push({
     id: "move-up-tether",
-    source: current.id,
-    target: "__move_up__",
-    style: { stroke: "rgb(136 187 216 / 50%)", strokeWidth: 1.4, strokeDasharray: "5 6" },
+    source: "__move_up__",
+    target: current.id,
+    type: "branchFlow",
+    style: { stroke: "rgb(168 85 247 / 55%)", strokeWidth: 1.4, strokeDasharray: "5 6" },
   });
   const kids = childrenOf(graph.concepts, current.id);
   kids.forEach((k, i) => {
@@ -435,8 +445,7 @@ function toBranchElements(
     // parent's memory column (left of / level with the hub) falls back to the row, so a new
     // sub-branch can never look like it owns the parent's memories.
     const stored = k.positionX != null && k.positionY != null ? { x: k.positionX, y: k.positionY } : null;
-    const overlapsMemories = stored != null && stored.y < currentPos.y + 150 && stored.x < currentPos.x + 120;
-    const pos = stored && !overlapsMemories ? stored : rowBelow(i, kids.length, currentPos);
+    const pos = stored && childBelowParent(stored, currentPos) ? stored : rowBelow(i, kids.length, currentPos);
     nodes.push({
       id: k.id,
       type: "concept",
@@ -458,7 +467,8 @@ function toBranchElements(
       id: `${current.id}-${k.id}`,
       source: current.id,
       target: k.id,
-      animated: selectedId === k.id,
+      type: "branchFlow",
+      data: { pulse: selectedId === k.id },
       style: {
         stroke: selectedId === k.id ? "rgb(249 197 75 / 75%)" : "rgb(155 134 201 / 55%)",
         strokeWidth: selectedId === k.id ? 2.4 : 1.6,
@@ -1007,6 +1017,26 @@ export function MeshCanvas({
     return () => window.removeEventListener("mindmesh-home", onHome);
   }, []);
 
+  /** Latest ascent logic for the black hole portal (kept in a ref so the window listener never goes stale). */
+  const portalNav = () => {
+    setDetailBranchId(null);
+    const cur = branchId ? graph.concepts.find((c) => c.id === branchId) : null;
+    const up = branchUpDestination(branchId, cur?.parentId ?? null);
+    if (up.overview) { goOverview(); return; }
+    setBranchId(up.branchId);
+    setSelectedId(up.branchId);
+  };
+  const portalNavRef = useRef(portalNav);
+  portalNavRef.current = portalNav;
+  useEffect(() => {
+    const onPortal = (e: Event) => {
+      const d = (e as CustomEvent<{ x?: number; y?: number }>).detail;
+      runPortalWarp({ x: d?.x ?? window.innerWidth / 2, y: d?.y ?? window.innerHeight / 2 }, () => portalNavRef.current());
+    };
+    window.addEventListener(PORTAL_EVENT, onPortal);
+    return () => window.removeEventListener(PORTAL_EVENT, onPortal);
+  }, []);
+
   function goOverview() {
     setSearchFocus(null);
     setDetailBranchId(null);
@@ -1088,6 +1118,7 @@ export function MeshCanvas({
           elevateNodesOnSelect={false}
           nodeOrigin={[0.5, 0.5]}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           onNodeClick={(_e, node) => {
             if (node.id === ME_ID) {
               setTourFocus(null);
@@ -1220,17 +1251,10 @@ export function MeshCanvas({
           elevateNodesOnSelect={false}
           nodeOrigin={[0.5, 0.5]}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           onNodeClick={(_e, node) => {
             if (node.id === DRAFT_ID) return;
-            if (node.id === "__move_up__") {
-              setDetailBranchId(null);
-              const cur = branchId ? graph.concepts.find((c) => c.id === branchId) : null;
-              const up = branchUpDestination(branchId, cur?.parentId ?? null);
-              if (up.overview) { goOverview(); return; }
-              setBranchId(up.branchId);
-              setSelectedId(up.branchId);
-              return;
-            }
+            if (node.id === "__move_up__") return; // the portal handles its own activation (PORTAL_EVENT)
             if (node.id === SECTOR_HUB) {
               setDetailBranchId(null);
               setSelectedId(null);

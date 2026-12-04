@@ -15,7 +15,7 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v5.49: /api/version reports this value from the server so a publish can be checked without the UI.
 // v5.61: neural glass sector dock with a floating overview card (hover on desktop, two taps on touch).
 // v5.62: each lightning impact rolls a dull, procedural distant thunder (Web Audio); HUD toggle, quiet during voice/media.
-export const BRAIN_BUILD = "v5.63";
+export const BRAIN_BUILD = "v5.64";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;
