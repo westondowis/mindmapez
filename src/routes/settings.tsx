@@ -6,6 +6,7 @@ import { AccountSignOut } from "@/components/account-sign-out";
 import { AddMemoryTool } from "@/components/add-memory-tool";
 import { DriveBackupCard } from "@/components/drive-backup-card";
 import { AppShell } from "@/components/app-shell";
+import { BrainPersonalityCard } from "@/components/brain-personality";
 import { PageHeader } from "@/components/page-header";
 import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
@@ -123,6 +124,7 @@ function SettingsPage() {
         <div className="mb-4">
           <AddMemoryTool />
         </div>
+        <BrainPersonalityCard />
         <section className="rounded-xl border border-border bg-card p-5">
           <h2 className="font-display text-xl">You</h2>
           <p className="mt-2 text-sm text-foreground">{user?.displayName ?? "Signed in"}</p>

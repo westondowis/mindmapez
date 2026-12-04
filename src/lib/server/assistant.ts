@@ -6,6 +6,7 @@ import { scoreText } from "@/lib/organize";
 import { llmChat } from "./ai";
 import { likePatterns } from "@/lib/search-tokens";
 import { ensureUserSettings } from "./seed";
+import { noteAssistantTurn, personalityPromptBlock } from "./personality";
 import type { AssistantMessage } from "@/lib/types";
 import { extractKeywords, isSmallTalk, parseIntent, voiceSystemPrompt } from "@/lib/voice";
 
@@ -109,16 +110,13 @@ export const askAssistant = createServerFn({ method: "POST" })
       .map((c) => `${c.parent_id ? "  - " : "- "}${c.name}${c.sector_id ? ` [${c.sector_id}]` : ""}`)
       .join("\n");
 
-    let styleProfile: string | null = null;
-    if (data.voice) {
-      const rows = await sql<{ voice_style_profile: string | null }>`
-        select voice_style_profile from user_settings where user_id = ${context.userId}
-      `;
-      styleProfile = rows[0]?.voice_style_profile ?? null;
-    }
-    const system = data.voice
+    // Learned speaking style (voice and text). Off, or nothing learned yet, keeps the relaxed default prompt.
+    const { block: mirror, level: mirrorLevel } = await personalityPromptBlock(context.userId);
+    const styleProfile: string | null = null;
+    const base = data.voice
       ? voiceSystemPrompt({ styleProfile, branchMap: taxonomy })
       : "You are the MindMesh assistant. You know this person's memory network and the branch map below. When asked where to put something, name a real branch from the map. If none fits, say so and offer to create one. Be concise. No markdown headings.\n\nBranch map:\n" + (taxonomy || "(no branches yet)");
+    const system = mirror && mirrorLevel !== "off" ? `${base}\n\n${mirror}` : base;
 
     const ai = await llmChat(
       [
@@ -154,6 +152,7 @@ export const askAssistant = createServerFn({ method: "POST" })
       insert into assistant_messages (id, user_id, role, content)
       values (${id}, ${context.userId}, 'assistant', ${text})
     `;
+    void noteAssistantTurn(context.userId);
     return { ok: true as const, id, content: text };
   });
 

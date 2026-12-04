@@ -1,3 +1,4 @@
+import { distillUserPersonality } from "./personality";
 import { noteVoiceTurn } from "./voice-style";
 import { autoTagText, syncMemoryTags } from "@/lib/tags-core";
 import { createServerFn } from "@tanstack/react-start";
@@ -168,7 +169,7 @@ export const approveReviewItem = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => {
     const userId = context.userId;
     try {
-      return await withTransaction(async (tx) => {
+      const approved = await withTransaction(async (tx) => {
         const claimed = await tx<{ raw: string }>`
           update pending_reviews set status = 'approved'
           where id = ${data.id} and user_id = ${userId} and status = 'pending'
@@ -263,6 +264,9 @@ export const approveReviewItem = createServerFn({ method: "POST" })
         await tx`update user_settings set last_saved_at = now() where user_id = ${userId}`;
         return { ok: true as const, memoryId: id, conceptId };
       });
+      // A new voice recording is fresh speech: re-learn the user's style in the background.
+      void distillUserPersonality(userId);
+      return approved;
     } catch (err) {
       return { ok: false as const, error: err instanceof Error ? err.message : "Could not approve that item." };
     }
