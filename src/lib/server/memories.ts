@@ -5,7 +5,7 @@ import { getSql } from "@/lib/db";
 import { FREE_MEMORY_LIMIT, type MemoryDetail } from "@/lib/types";
 import { newId } from "@/lib/utils";
 import { organizeLocal } from "@/lib/organize";
-import { mergeTags, normalizeTags } from "@/lib/tags";
+import { normalizeTags } from "@/lib/tags";
 import { isBlockedTag, normalizeTagName } from "@/lib/tag-intel";
 import { autoTagText, syncMemoryTags } from "@/lib/tags-core";
 import { llmChat, organizeMemory, suggestTags, transcribeAudio } from "./ai";

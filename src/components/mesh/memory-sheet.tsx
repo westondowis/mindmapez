@@ -94,7 +94,6 @@ export function MemorySheet({
     setMore("");
     setConfirmExit(null);
     stopDictation();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [memoryId]);
 
   useEffect(() => () => stopDictation(), []);

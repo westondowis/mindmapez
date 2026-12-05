@@ -12,13 +12,12 @@ import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
 import {
-  downloadBackupFile,
   parseMindBackup,
   summarizeBackup,
   type BackupSummary,
   type MindBackup,
 } from "@/lib/backup";
-import { exportMind, importMind } from "@/lib/server/backup";
+import { importMind } from "@/lib/server/backup";
 import { getGraph } from "@/lib/server/memories";
 import { getDashboard, resetSampleMind, setPlan } from "@/lib/server/dashboard";
 import { getAccountDraft } from "@/lib/server/persist";

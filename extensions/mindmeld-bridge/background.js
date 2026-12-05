@@ -44,7 +44,11 @@ function perform(action, selector, text) {
     else el.textContent = text ?? "";
     el.dispatchEvent(new Event("input", { bubbles: true }));
   }
-  if (action === "submit") (el.form ?? el).requestSubmit?.() ?? el.click();
+  if (action === "submit") {
+    const target = el.form ?? el;
+    if (typeof target.requestSubmit === "function") target.requestSubmit();
+    else el.click();
+  }
   return { done: action };
 }
 

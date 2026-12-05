@@ -4,7 +4,6 @@ import { createConnector } from "./connectors/admin.ts";
 import { listScopedMemories } from "./connectors/scope.ts";
 import { addBranch, addMemory, openTestDb, seedValidationBrain, tid, type TestDb } from "./connectors/test-harness.ts";
 import { authenticateConnector } from "./connectors/service.ts";
-import { generateConnectorToken } from "./connectors/tokens.ts";
 import {
   autoTagText,
   backfillTags,
