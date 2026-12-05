@@ -8,6 +8,7 @@ import { RequireAuth } from "@/components/require-auth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { getGraph } from "@/lib/server/memories";
+import { playMemorySavedSfx } from "@/lib/nether-audio";
 import { approveReviewItem, listReviews, resolveReview } from "@/lib/server/reviews";
 import type { ReviewAction, ReviewItem } from "@/lib/voice";
 
@@ -92,6 +93,7 @@ function ReviewCard({
     },
     onSuccess: () => {
       toast.success("Added to your mesh");
+      playMemorySavedSfx();
       onDone();
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not approve that"),

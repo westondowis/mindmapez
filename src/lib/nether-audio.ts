@@ -211,6 +211,8 @@ export type NetherAudioEnv = {
   target: ListenerTarget | null;
   doc: DocLike | null;
   random?: Rng;
+  /** Runs once the shared context exists (inside a user gesture): preload UI SFX, set the audio session. */
+  onUnlock?: () => void;
 };
 
 export type NetherAudio = {
@@ -226,6 +228,8 @@ export type NetherAudio = {
   play: (intensity?: number) => boolean;
   readonly state: string;
   readonly voices: number;
+  /** The shared context once a gesture created it; null before that. */
+  readonly context: AudioContextLike | null;
 };
 
 const GESTURES = ["pointerdown", "keydown"] as const;
@@ -261,6 +265,11 @@ export function createNetherAudio(env: NetherAudioEnv): NetherAudio {
     if (!ctx) return;
     disarm();
     if (!held && ctx.state === "suspended") quiet(ctx.resume());
+    try {
+      env.onUnlock?.();
+    } catch {
+      // A failing preload never breaks unlock.
+    }
   }
 
   function onGesture() {
@@ -401,6 +410,112 @@ export function createNetherAudio(env: NetherAudioEnv): NetherAudio {
     get voices() {
       return voices;
     },
+    get context() {
+      return ctx;
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* UI sound effects: three MP3s decoded once into AudioBuffers.        */
+/* ------------------------------------------------------------------ */
+
+export const UI_SFX = {
+  hover: { url: "/sfx/UI%20Mouse%20Interaction.mp3", gain: 0.35 },
+  warp: { url: "/sfx/Through%20blackhole.mp3", gain: 0.45 },
+  saved: { url: "/sfx/Saved%20Memory1.mp3", gain: 0.45 },
+  /** Rapid pointer sweeps across sector pills must not stack hover cues. */
+  hoverCooldownMs: 120,
+} as const;
+
+export type UiSfxName = "hover" | "warp" | "saved";
+
+/** The decoding/playing surface the real AudioContext provides on top of {@link AudioContextLike}. */
+export interface UiAudioContext extends AudioContextLike {
+  decodeAudioData(data: ArrayBuffer): Promise<unknown>;
+}
+
+export type UiSfxEnv = {
+  /** The shared context, or null until a user gesture created it. */
+  getContext: () => AudioContextLike | null;
+  fetchBytes: (url: string) => Promise<ArrayBuffer>;
+  /** True when the user muted ambient sound. */
+  isMuted: () => boolean;
+  /** True while voice-mode TTS (or any other media) is audible: UI cues skip rather than talk over it. */
+  isTalking: () => boolean;
+  now: () => number;
+};
+
+export type UiSfx = {
+  /** Fetch + decode all three buffers (idempotent; needs the context to exist). */
+  preload: () => Promise<void>;
+  /** Play one cue; false when skipped (locked, muted, talking, not decoded yet, or cooling down). */
+  play: (name: UiSfxName) => boolean;
+  readonly decoded: number;
+};
+
+export function createUiSfx(env: UiSfxEnv): UiSfx {
+  const buffers = new Map<UiSfxName, unknown>();
+  const loading = new Map<UiSfxName, Promise<void>>();
+  let lastHover = -Infinity;
+  const names: UiSfxName[] = ["hover", "warp", "saved"];
+
+  function load(name: UiSfxName): Promise<void> {
+    const have = loading.get(name);
+    if (have) return have;
+    const c = env.getContext() as UiAudioContext | null;
+    if (!c || typeof c.decodeAudioData !== "function") return Promise.resolve();
+    const task = env
+      .fetchBytes(UI_SFX[name].url)
+      .then((bytes) => c.decodeAudioData(bytes))
+      .then((buf) => {
+        buffers.set(name, buf);
+      })
+      .catch(() => {
+        // Missing asset or undecodable file: the cue stays silent; retry on the next preload.
+        loading.delete(name);
+      });
+    loading.set(name, task);
+    return task;
+  }
+
+  function play(name: UiSfxName): boolean {
+    const c = env.getContext();
+    if (!c) return false; // no gesture yet: never create a context early
+    if (env.isMuted() || env.isTalking()) return false;
+    if (name === "hover") {
+      const t = env.now();
+      if (t - lastHover < UI_SFX.hoverCooldownMs) return false;
+      lastHover = t;
+    }
+    const buf = buffers.get(name);
+    if (!buf) {
+      void load(name);
+      return false;
+    }
+    if (c.state === "suspended") c.resume().catch(() => {});
+    const src = c.createBufferSource();
+    src.buffer = buf;
+    const g = c.createGain();
+    g.gain.setValueAtTime(UI_SFX[name].gain, c.currentTime);
+    src.connect(g as never);
+    g.connect(c.destination as never);
+    src.onended = () => {
+      src.disconnect();
+      g.disconnect();
+    };
+    src.start(c.currentTime);
+    return true;
+  }
+
+  return {
+    preload: async () => {
+      await Promise.all(names.map(load));
+    },
+    play,
+    get decoded() {
+      return buffers.size;
+    },
   };
 }
 
@@ -411,11 +526,39 @@ function browserContext(): AudioContextLike | null {
   return Ctor ? (new Ctor() as unknown as AudioContextLike) : null;
 }
 
+let ttsSpeaking = false;
+
+const uiSfx = createUiSfx({
+  getContext: () => shared.context,
+  fetchBytes: async (url) => {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`sfx ${res.status}`);
+    return res.arrayBuffer();
+  },
+  isMuted: () => !readAmbientSfx(),
+  isTalking: () =>
+    ttsSpeaking || isMediaPlaying(typeof document !== "undefined" ? document : null),
+  now: () => (typeof performance !== "undefined" ? performance.now() : Date.now()),
+});
+
 const shared = createNetherAudio({
   createContext: browserContext,
   target: typeof window !== "undefined" ? window : null,
   doc: typeof document !== "undefined" ? document : null,
+  onUnlock: () => {
+    try {
+      const nav = navigator as Navigator & { audioSession?: { type: string } };
+      if (nav.audioSession) nav.audioSession.type = "playback";
+    } catch {
+      // Unsupported or locked down: the default session still plays on desktop.
+    }
+    void uiSfx.preload();
+  },
 });
+
+// Arm the gesture unlock on every route so UI cues work outside the brain view too.
+// Nothing is created until the first pointerdown/keydown.
+if (typeof window !== "undefined") shared.arm();
 
 /** Attach the one-time gesture unlock (call when the brain view mounts). */
 export function armAmbientAudio(): void {
@@ -435,4 +578,24 @@ export function holdAmbientAudio(on: boolean): void {
 /** One dull, distant rumble for a lightning strike (intensity 0..1). Silently skipped when not allowed. */
 export function playDistantThunder(intensity?: number): boolean {
   return shared.play(intensity);
+}
+
+/** Tell the UI cues that voice-mode TTS is audible, so they skip instead of talking over it. */
+export function setUiSfxTalking(on: boolean): void {
+  ttsSpeaking = on;
+}
+
+/** Sector pill / lobe hover or first touch (120 ms cooldown). */
+export function playSectorHoverSfx(): boolean {
+  return uiSfx.play("hover");
+}
+
+/** Entering a sector or branch, or flying back up through the black hole. */
+export function playPortalWarpSfx(): boolean {
+  return uiSfx.play("warp");
+}
+
+/** A memory was saved or approved onto a branch. */
+export function playMemorySavedSfx(): boolean {
+  return uiSfx.play("saved");
 }

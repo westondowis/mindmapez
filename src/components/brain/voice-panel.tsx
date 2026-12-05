@@ -2,6 +2,7 @@ import { Mic, Volume2 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { playMemorySavedSfx, setUiSfxTalking } from "@/lib/nether-audio";
 import { askAssistant, setVoiceChoice, voiceIngest } from "@/lib/server/assistant";
 import { synthesizeSpeech, transcribeSpeech } from "@/lib/server/ai";
 import { recorderRecognizer, releaseMic, warmMic } from "@/lib/voice-recorder";
@@ -116,6 +117,10 @@ export function VoicePanel({
   const [continuous, setContinuous] = useState(true);
   const live = useRef({ voice, continuous, open, onSpeaking });
   live.current = { voice, continuous, open, onSpeaking };
+  useEffect(() => {
+    setUiSfxTalking(phase === "speaking");
+    return () => setUiSfxTalking(false);
+  }, [phase]);
   const voiceActive = open || phase === "listening" || phase === "thinking" || phase === "speaking";
   const reportActive = useRef(onActiveChange);
   reportActive.current = onActiveChange;
@@ -154,7 +159,13 @@ export function VoicePanel({
           bargedIn.current = false;
           return b;
         },
-        onQueued: () => void qc.invalidateQueries({ queryKey: ["reviews"] }),
+        onQueued: () => {
+          void qc.invalidateQueries({ queryKey: ["reviews"] });
+          // Let the spoken confirmation land first; if it is still talking, try once more.
+          window.setTimeout(() => {
+            if (!playMemorySavedSfx()) window.setTimeout(() => void playMemorySavedSfx(), 2200);
+          }, 700);
+        },
       }),
     [qc],
   );

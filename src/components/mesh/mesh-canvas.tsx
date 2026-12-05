@@ -84,6 +84,7 @@ import { branchUpDestination, lockBranchViewport } from "./branch-viewport";
 import { reconcileGraphNodes } from "@/lib/graph-presentation";
 import { resolveSearchTarget, type SearchTarget } from "@/lib/graph-search";
 import { EmojiGlyph } from "@/components/emoji-glyph";
+import { playMemorySavedSfx, playPortalWarpSfx } from "@/lib/nether-audio";
 
 const ME_ID = "me";
 const SECTOR_HUB = "__sector__";
@@ -931,6 +932,7 @@ export function MeshCanvas({
         return;
       }
       toast.success("Saved to this branch");
+      playMemorySavedSfx();
       markAccountDirty();
       await invalidate();
     },
@@ -943,6 +945,7 @@ export function MeshCanvas({
         return;
       }
       toast.success("Saved to this branch");
+      playMemorySavedSfx();
       markAccountDirty();
       await invalidate();
     },
@@ -1031,6 +1034,7 @@ export function MeshCanvas({
   useEffect(() => {
     const onPortal = (e: Event) => {
       const d = (e as CustomEvent<{ x?: number; y?: number }>).detail;
+      playPortalWarpSfx();
       runPortalWarp({ x: d?.x ?? window.innerWidth / 2, y: d?.y ?? window.innerHeight / 2 }, () => portalNavRef.current());
     };
     window.addEventListener(PORTAL_EVENT, onPortal);
@@ -1230,6 +1234,7 @@ export function MeshCanvas({
             setSelectedId(null);
           }}
           onOpenBranch={(sector, branch) => {
+            playPortalWarpSfx();
             setSectorId(sector);
             setBranchId(branch);
             setSelectedId(branch);
@@ -1272,6 +1277,7 @@ export function MeshCanvas({
             lastTap.current = twice ? null : { id: concept.id, at: now };
             if (twice) {
               // iOS rarely fires dblclick on touch: two quick taps enter the branch, panel open or not.
+              playPortalWarpSfx();
               setSearchFocus(null);
               setDetailBranchId(null);
               setSelectedId(concept.id);
@@ -1294,6 +1300,7 @@ export function MeshCanvas({
             }
             const concept = graph.concepts.find((c) => c.id === node.id);
             if (!concept) return;
+            playPortalWarpSfx();
             setSelectedId(concept.id);
             setSectorId(concept.sectorId);
             setBranchId(concept.id);

@@ -19,7 +19,7 @@ import type { Concept } from "@/lib/types";
 import type { SectorStats } from "@/lib/sector-stats";
 import { withSectorStats } from "@/lib/sector-dock";
 import { SectorDock } from "./sector-dock";
-import { armAmbientAudio, holdAmbientAudio, playDistantThunder, readAmbientSfx, setThunderGate, writeAmbientSfx } from "@/lib/nether-audio";
+import { armAmbientAudio, holdAmbientAudio, playDistantThunder, playPortalWarpSfx, playSectorHoverSfx, readAmbientSfx, setThunderGate, writeAmbientSfx } from "@/lib/nether-audio";
 import { canvasNdc, owningSector, brainIntersections } from "@/lib/brain-picking";
 import { BRAIN_BUILD, createBrainMaterial, type BrainMaterialHandle } from "./brain-material";
 import { buildTube, firstStrikeDelay, generateBolt, generateForks, nextStrikeDelay, pickOrigin, strikeEnvelope, STRIKE_DURATION, STRIKE_GROW, type V3 } from "@/lib/lightning";
@@ -789,6 +789,11 @@ export function BrainOverview({
     armAmbientAudio();
     return () => holdAmbientAudio(true);
   }, []);
+  // One cue each time a different sector becomes hot: desktop hover, lobe hover, and the
+  // first mobile tap that expands a dock pill. The 120 ms cooldown absorbs fast sweeps.
+  useEffect(() => {
+    if (hovered) playSectorHoverSfx();
+  }, [hovered]);
   useEffect(() => {
     setThunderGate({ muted: !sfxOn, voiceActive });
     holdAmbientAudio(!sfxOn || voiceActive);
@@ -805,6 +810,7 @@ export function BrainOverview({
       onGuidePick(id);
       return;
     }
+    playPortalWarpSfx();
     pending.current = id;
     setFly(id);
   }

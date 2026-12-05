@@ -4,7 +4,9 @@ import {
   AMBIENT_SFX_KEY,
   THUNDER,
   brownNoise,
+  UI_SFX,
   createNetherAudio,
+  createUiSfx,
   isMediaPlaying,
   planThunder,
   readAmbientSfx,
@@ -375,5 +377,118 @@ describe("nether audio: mute persistence", () => {
     assert.doesNotThrow(() => writeAmbientSfx(false, null));
     // In node there is no window, so the default storage resolves to null.
     assert.equal(readAmbientSfx(), true);
+  });
+});
+
+describe("UI sound effects", () => {
+  function setup(opts: { muted?: boolean; talking?: boolean; locked?: boolean } = {}) {
+    const sources: MockSource[] = [];
+    const gains: MockNode[] = [];
+    const gainValues: number[] = [];
+    let t = 1000;
+    let resumed = 0;
+    const ctx = {
+      state: "suspended",
+      currentTime: 5,
+      sampleRate: 48000,
+      destination: { kind: "dest" },
+      resume: async () => {
+        resumed += 1;
+      },
+      suspend: async () => {},
+      createBuffer: () => ({ getChannelData: () => new Float32Array(1) }),
+      createBufferSource: () => {
+        const s = Object.assign(new MockSource("src"), { buffer: null, playbackRate: new MockParam() });
+        sources.push(s);
+        return s;
+      },
+      createBiquadFilter: () => new MockNode("f"),
+      createOscillator: () => new MockNode("o"),
+      createGain: () => {
+        const g = Object.assign(new MockNode("gain"), { gain: new MockParam() });
+        g.gain.setValueAtTime = (v: number) => void gainValues.push(v);
+        gains.push(g);
+        return g;
+      },
+      decodeAudioData: async (b: ArrayBuffer) => ({ bytes: b.byteLength }),
+    };
+    const fetched: string[] = [];
+    const flags = { muted: !!opts.muted, talking: !!opts.talking };
+    const sfx = createUiSfx({
+      getContext: () => (opts.locked ? null : (ctx as unknown as AudioContextLike)),
+      fetchBytes: async (url) => {
+        fetched.push(url);
+        return new ArrayBuffer(8);
+      },
+      isMuted: () => flags.muted,
+      isTalking: () => flags.talking,
+      now: () => t,
+    });
+    return { sfx, sources, gainValues, fetched, flags, advance: (ms: number) => (t += ms), resumed: () => resumed };
+  }
+
+  test("preload decodes the three assets once from their encoded URLs", async () => {
+    const h = setup();
+    await h.sfx.preload();
+    await h.sfx.preload();
+    assert.equal(h.sfx.decoded, 3);
+    assert.deepEqual(h.fetched.sort(), [UI_SFX.hover.url, UI_SFX.saved.url, UI_SFX.warp.url].sort());
+  });
+
+  test("plays decoded buffers at the configured gains and resumes a suspended context", async () => {
+    const h = setup();
+    await h.sfx.preload();
+    assert.equal(h.sfx.play("warp"), true);
+    assert.equal(h.sfx.play("saved"), true);
+    assert.deepEqual(h.gainValues, [0.45, 0.45]);
+    assert.equal(h.sources.length, 2);
+    assert.equal(h.resumed(), 2);
+  });
+
+  test("hover has a 120 ms cooldown; other cues do not", async () => {
+    const h = setup();
+    await h.sfx.preload();
+    assert.equal(h.sfx.play("hover"), true);
+    h.advance(60);
+    assert.equal(h.sfx.play("hover"), false);
+    h.advance(70);
+    assert.equal(h.sfx.play("hover"), true);
+    assert.equal(h.sfx.play("warp"), true);
+    assert.equal(h.sfx.play("warp"), true);
+    assert.deepEqual(h.gainValues.slice(0, 2), [0.35, 0.35]);
+  });
+
+  test("skips when locked, muted, still decoding, or while the assistant is talking", async () => {
+    assert.equal(setup({ locked: true }).sfx.play("warp"), false);
+    const h = setup();
+    assert.equal(h.sfx.play("warp"), false); // not decoded yet; starts loading
+    await h.sfx.preload();
+    h.flags.muted = true;
+    assert.equal(h.sfx.play("warp"), false);
+    h.flags.muted = false;
+    h.flags.talking = true;
+    assert.equal(h.sfx.play("saved"), false);
+    h.flags.talking = false;
+    assert.equal(h.sfx.play("saved"), true);
+  });
+
+  test("a failed fetch leaves the cue silent and retryable", async () => {
+    let fail = true;
+    const ctx = { state: "running", currentTime: 0, decodeAudioData: async () => ({}) };
+    const sfx = createUiSfx({
+      getContext: () => ctx as unknown as AudioContextLike,
+      fetchBytes: async () => {
+        if (fail) throw new Error("404");
+        return new ArrayBuffer(1);
+      },
+      isMuted: () => false,
+      isTalking: () => false,
+      now: () => 0,
+    });
+    await sfx.preload();
+    assert.equal(sfx.decoded, 0);
+    fail = false;
+    await sfx.preload();
+    assert.equal(sfx.decoded, 3);
   });
 });

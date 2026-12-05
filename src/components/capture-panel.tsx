@@ -25,6 +25,7 @@ import {
 import { saveIngestItem } from "@/lib/digestion/client-save";
 import { DatasetPreviewCard } from "@/components/digestion/dataset-preview-card";
 import { extractLink } from "@/lib/server/extract";
+import { playMemorySavedSfx } from "@/lib/nether-audio";
 import { createMemory, type CreateMemoryInput, suggestMemoryTags } from "@/lib/server/memories";
 import { clearAccountDraft, getAccountDraft, saveAccountDraft, type CaptureDraft } from "@/lib/server/persist";
 import type { MemoryType } from "@/lib/types";
@@ -159,6 +160,7 @@ export function CapturePanel({
         return;
       }
       toast.success("Captured into the mesh");
+      playMemorySavedSfx();
       skipDraft.current = true;
       setTitle("");
       setBody("");

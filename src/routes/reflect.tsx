@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/page-header";
 import { RequireAuth } from "@/components/require-auth";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
+import { playMemorySavedSfx } from "@/lib/nether-audio";
 import { createMemory } from "@/lib/server/memories";
 import { REFLECTION_PROMPTS } from "@/lib/types";
 
@@ -32,6 +33,7 @@ function ReflectPage() {
     mutationFn: createMemory,
     onSuccess: async (res) => {
       await qc.invalidateQueries({ queryKey: ["graph"] });
+      if (res.ok) playMemorySavedSfx();
       if (res.ok) navigate({ to: "/memory/$id", params: { id: res.memory.id } });
     },
   });
