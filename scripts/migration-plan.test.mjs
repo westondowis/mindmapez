@@ -56,17 +56,36 @@ test("non-.sql entries are dropped (readdir also yields the auth/ directory)", (
   assert.deepEqual(pendingMigrations(["auth", "README.md"], []), []);
 });
 
-test("the auth schema ships outside the globbed directory", () => {
+test("the auth-enabled workspace ships its flat migrations plus the auth source", () => {
   const migrationsDir = join(projectRoot(), "migrations");
-  assert.deepEqual(pendingMigrations(readdirSync(migrationsDir), []), []);
-  assert.ok(readdirSync(join(migrationsDir, "auth")).includes("0001_auth.sql"));
+  const pending = pendingMigrations(readdirSync(migrationsDir), []);
+  // 0001_auth.sql (the auth-on copy) through 0020, contiguous and in name order.
+  assert.ok(pending.length >= 20, `expected at least 20 flat migrations, got ${pending.length}`);
+  pending.forEach(({ name }, i) =>
+    assert.equal(name.slice(0, 4), String(i + 1).padStart(4, "0"), `gap before ${name}`),
+  );
+  assert.equal(pending[0].name, AUTH_MIGRATION);
+  assert.ok(readdirSync(join(migrationsDir, "auth")).includes(AUTH_MIGRATION));
+});
+
+test("with auth off the globbed directory carries no auth schema copy", () => {
+  // An auth-disabled workspace keeps the schema only under migrations/auth/.
+  const root = mkdtempSync(join(tmpdir(), "auth-off-"));
+  mkdirSync(join(root, "migrations/auth"), { recursive: true });
+  writeFileSync(join(root, "migrations/auth", AUTH_MIGRATION), "create table t ();\n");
+  writeFileSync(join(root, "migrations/0002_app.sql"), "create table a ();\n");
+  assert.deepEqual(
+    pendingMigrations(readdirSync(join(root, "migrations")), []).map((m) => m.name),
+    ["0002_app.sql"],
+  );
+  assert.equal(authSchemaCopy(root), null);
 });
 
 test("this workspace's auth schema copy is byte-identical to its source", () => {
   // An edited copy diverges silently: basename keying skips it on a database
   // that already ran the original, and applies it on a fresh PGLite preview.
   const pair = authSchemaCopy(projectRoot());
-  if (pair === null) return; // sign-in off — nothing has been copied up
+  assert.notEqual(pair, null, "auth-enabled workspace must carry migrations/0001_auth.sql");
   assert.equal(
     pair.copy,
     pair.source,

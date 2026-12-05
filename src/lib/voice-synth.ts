@@ -39,7 +39,7 @@ export function pickVoice<T extends Voice>(choice: VoiceChoice, voices: T[]): T 
 export function speechChunks(text: string): string[] {
   const clean = text
     .replace(/[*_#`>]+/g, "")
-    .replace(/^\s*[•\-]\s+/gm, "")
+    .replace(/^\s*[•-]\s+/gm, "")
     .replace(/\s+/g, " ")
     .trim();
   return clean.match(/[^.!?]+[.!?]*\s*/g)?.map((c) => c.trim()).filter(Boolean) ?? [];

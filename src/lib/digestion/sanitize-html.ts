@@ -31,6 +31,7 @@ function decodeAttr(v: string): string {
 }
 
 export function safeLink(raw: string): string | null {
+  // eslint-disable-next-line no-control-regex -- intentional ASCII control-character sanitization
   const v = decodeAttr(raw).replace(/[\u0000-\u0020\u007f-\u009f]/g, "");
   if (/^(https?:|mailto:)/i.test(v)) return v;
   if (/^#[\w-]*$/.test(v)) return v;

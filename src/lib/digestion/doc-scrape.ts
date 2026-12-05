@@ -38,6 +38,7 @@ export function scrapeDocText(bytes: Uint8Array, maxChars = 400_000): string {
     if (asciiText.replace(/\s/g, "").length > text.replace(/\s/g, "").length) text = asciiText;
   }
   return text
+    // eslint-disable-next-line no-control-regex -- intentional ASCII control-character sanitization
     .replace(/[\u0001-\u0008\u000b\u000c\u000e-\u001f]/g, "")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")

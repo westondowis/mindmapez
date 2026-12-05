@@ -50,6 +50,7 @@ export function normalizeEmojiValue(value: string | null | undefined, fallback: 
 }
 
 export function cleanCustomLabel(label: unknown): string {
+  // eslint-disable-next-line no-control-regex -- intentional ASCII control-character sanitization
   return typeof label === "string" ? label.replace(/[\u0000-\u001f<>]/g, "").replace(/\s+/g, " ").trim().slice(0, MAX_CUSTOM_LABEL) : "";
 }
 

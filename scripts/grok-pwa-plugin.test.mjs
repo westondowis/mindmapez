@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,6 +11,8 @@ import {
   injectGrokPwaHead,
   isDocumentPath,
   isInstallQuery,
+  ogCardPublicPath,
+  readOgSite,
   publicAppHost,
   renderWebManifest,
   resolveOgCardAsset,
@@ -20,6 +22,13 @@ import {
 import { renderInstallPage } from "./grok-pwa-plugin.mjs";
 
 const TEMPLATE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+/**
+ * An empty project root: no src/lib/og/site.json and no public/og.* on disk.
+ * Tests of the generic head-injection rules use it so they stay independent of
+ * this repo's shipped identity (MindMesh AI, custom card).
+ */
+const bareRoot = () => mkdtempSync(join(tmpdir(), "grok-bare-root-"));
 
 test("injects before </head>", () => {
   const out = injectGrokPwaHead("<html><head><title>x</title></head><body></body></html>");
@@ -105,7 +114,7 @@ test("does not duplicate x:creator tags", () => {
 test("platform chrome overwrites share-card metas and always sets og:title", () => {
   const html =
     '<html><head><title>Hello World</title><meta property="og:title" content="Old"><meta name="twitter:card" content="summary"></head></html>';
-  const out = injectGrokPwaHead(html, { appName: "Wild Race" });
+  const out = injectGrokPwaHead(html, { appName: "Wild Race", cwd: bareRoot() });
   assert.match(out, /name="twitter:card" content="summary_large_image"/);
   assert.match(out, /property="og:title" content="Hello World"/);
   assert.doesNotMatch(out, /content="Old"/);
@@ -116,8 +125,9 @@ test("platform chrome overwrites share-card metas and always sets og:title", () 
 });
 
 test("does not duplicate twitter:card or og:title", () => {
-  const once = injectGrokPwaHead("<html><head><title>Hello World</title></head></html>");
-  const twice = injectGrokPwaHead(once);
+  const cwd = bareRoot();
+  const once = injectGrokPwaHead("<html><head><title>Hello World</title></head></html>", { cwd });
+  const twice = injectGrokPwaHead(once, { cwd });
   assert.equal(once, twice);
   assert.equal(twice.split('name="twitter:card"').length - 1, 1);
   assert.equal(twice.split('property="og:title"').length - 1, 1);
@@ -246,6 +256,7 @@ test("site title Grok App is a real name, not a sentinel", () => {
 test("published grok.me slug is still a title fallback", () => {
   const out = injectGrokPwaHead("<html><head></head></html>", {
     host: "wild-race.grok.me",
+    cwd: bareRoot(),
   });
   assert.match(out, /property="og:title" content="Wild Race"/);
 });
@@ -306,6 +317,7 @@ test("emits og:image for a public host and prefers a custom card", () => {
   const placeholder = injectGrokPwaHead("<html><head></head></html>", {
     appName: "Wild Race",
     host: "wild-race.grok.me",
+    cwd: bareRoot(),
     site: { title: "Wild Race" },
   });
   assert.match(
@@ -317,6 +329,7 @@ test("emits og:image for a public host and prefers a custom card", () => {
   const custom = injectGrokPwaHead("<html><head></head></html>", {
     appName: "Wild Race",
     host: "wild-race.grok.me",
+    cwd: bareRoot(),
     site: { title: "Wild Race", card: "custom", type: "x:game" },
   });
   assert.match(custom, /property="og:image" content="https:\/\/wild-race\.grok\.me\/og\.jpg"/);
@@ -326,6 +339,7 @@ test("emits og:image for a public host and prefers a custom card", () => {
 test("placeholder og:image appends site.color when it is 6-digit hex", () => {
   const themed = injectGrokPwaHead("<html><head></head></html>", {
     host: "wild-race.grok.me",
+    cwd: bareRoot(),
     site: { title: "Wild Race", color: "#FF4D2E" },
   });
   assert.match(
@@ -335,12 +349,14 @@ test("placeholder og:image appends site.color when it is 6-digit hex", () => {
 
   const invalid = injectGrokPwaHead("<html><head></head></html>", {
     host: "wild-race.grok.me",
+    cwd: bareRoot(),
     site: { title: "Wild Race", color: "red" },
   });
   assert.doesNotMatch(invalid, /color=/);
 
   const custom = injectGrokPwaHead("<html><head></head></html>", {
     host: "wild-race.grok.me",
+    cwd: bareRoot(),
     site: { title: "Wild Race", card: "custom", color: "FF4D2E" },
   });
   assert.doesNotMatch(custom, /color=/);
@@ -349,6 +365,7 @@ test("placeholder og:image appends site.color when it is 6-digit hex", () => {
 test("document title entities are not double-escaped on og:title", () => {
   const out = injectGrokPwaHead(
     "<html><head><title>Cats &amp; Dogs</title></head></html>",
+    { cwd: bareRoot() },
   );
   assert.match(out, /property="og:title" content="Cats &amp; Dogs"/);
   assert.doesNotMatch(out, /Cats &amp;amp; Dogs/);
@@ -363,14 +380,14 @@ test("site.json title wins over the host slug", () => {
 });
 
 test("injects into documents with no head element", () => {
-  const out = injectGrokPwaHead("<html><body>hi</body></html>", { appName: "Solo" });
+  const out = injectGrokPwaHead("<html><body>hi</body></html>", { appName: "Solo", cwd: bareRoot() });
   assert.match(out, /<head>/);
   assert.match(out, /property="og:title" content="Solo"/);
   assert.match(out, /<\/head>/);
 });
 
 test("streaming injector matches </HEAD> case-insensitively", () => {
-  const injector = createHeadInjector({ appName: "Wild Race" });
+  const injector = createHeadInjector({ appName: "Wild Race", cwd: bareRoot() });
   const chunks = [
     ...injector.push("<html><HEAD><title>x</title></HE"),
     ...injector.push("AD><body>hello</body></html>"),
@@ -395,7 +412,7 @@ test("is idempotent", () => {
 });
 
 test("uses the app name in the injected title tag", () => {
-  const out = injectGrokPwaHead("<html><head></head></html>", { appName: "Wild Race" });
+  const out = injectGrokPwaHead("<html><head></head></html>", { appName: "Wild Race", cwd: bareRoot() });
   assert.match(out, /apple-mobile-web-app-title" content="Wild Race"/);
 });
 
@@ -506,3 +523,31 @@ test("vite plugin bakes og identity as a virtual module", () => {
   assert.match(plugin, /snapshotOgIdentity/);
 });
 
+
+// --- Shipped identity: driven from src/lib/og/site.json and public/og.* on disk ---
+
+test("the shipped site identity drives og:title, og:image and head injection", () => {
+  const site = readOgSite(TEMPLATE_ROOT);
+  assert.equal(site.title, "MindMesh AI");
+  assert.equal(site.card, "custom");
+  // The card the site.json asks for must exist on disk.
+  assert.equal(existsSync(join(TEMPLATE_ROOT, "public/og.jpg")), true);
+
+  const out = injectGrokPwaHead("<html><head><title>Anything</title></head></html>", {
+    host: "mindmesh.grok.me",
+    cwd: TEMPLATE_ROOT,
+  });
+  assert.ok(out.includes(`property="og:title" content="${site.title}"`));
+  assert.match(out, /property="og:image" content="https:\/\/mindmesh\.grok\.me\/og\.jpg"/);
+  assert.doesNotMatch(out, /og\.grok\.me/);
+  assert.match(out, /rel="manifest"/);
+  assert.match(out, /apple-mobile-web-app-title" content="MindMesh AI"/);
+  assert.ok(out.indexOf('property="og:title"') < out.indexOf("</head>"));
+});
+
+test("ogCardPublicPath resolves public/og.jpg when card is custom", () => {
+  assert.equal(readOgSite(TEMPLATE_ROOT).card, "custom");
+  assert.equal(ogCardPublicPath(TEMPLATE_ROOT), "/og.jpg");
+  assert.equal(resolveOgCardAsset(readOgSite(TEMPLATE_ROOT), TEMPLATE_ROOT), "/og.jpg");
+  assert.equal(ogCardPublicPath(bareRoot()), "");
+});

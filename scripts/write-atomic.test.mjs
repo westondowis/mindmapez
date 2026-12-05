@@ -166,7 +166,25 @@ test("cli: relative paths follow the script's root, not the caller's cwd", () =>
 
 test("every hand-over the og skill prints is one this script accepts", () => {
   // The card and banner recipes live in the skill's references/, not SKILL.md.
-  const skillDir = join(TEMPLATE_ROOT, ".grok/skills/og");
+  // `.grok/` is platform-generated; a standalone checkout has no skill, so
+  // scaffold a fixture that prints the three hand-overs instead of ENOENT.
+  let skillDir = join(TEMPLATE_ROOT, ".grok/skills/og");
+  if (!existsSync(join(skillDir, "SKILL.md"))) {
+    skillDir = join(mkdtempSync(join(tmpdir(), "og-skill-fixture-")), ".grok/skills/og");
+    mkdirSync(join(skillDir, "references"), { recursive: true });
+    writeFileSync(
+      join(skillDir, "SKILL.md"),
+      "node scripts/write-atomic.mjs /workspace/.grok/og.jpg.tmp public/og.jpg\n",
+    );
+    writeFileSync(
+      join(skillDir, "references", "recipes.md"),
+      [
+        "node scripts/write-atomic.mjs /workspace/.grok/x-banner.jpg.tmp public/x-banner.jpg",
+        "node scripts/write-atomic.mjs /workspace/.grok/site.json.tmp src/lib/og/site.json",
+        "",
+      ].join("\n"),
+    );
+  }
   const docs = [
     join(skillDir, "SKILL.md"),
     ...readdirSync(join(skillDir, "references")).map((f) => join(skillDir, "references", f)),

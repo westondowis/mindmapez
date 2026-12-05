@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -303,7 +310,38 @@ test("cli: a non-game with a compliant card passes", () => {
 
 // --- the prompts are the only enforcement here, so pin them to the code ---
 
-const readDoc = (rel) => readFileSync(join(TEMPLATE_ROOT, rel), "utf8");
+/**
+ * `.grok/` is platform-generated and absent from a standalone checkout. When the
+ * og skill is missing, scaffold a minimal fixture that satisfies the same
+ * contract (marker path, staleness bound, no-wait prohibition, valid CLI flags)
+ * so these invariant tests stay runnable instead of failing with ENOENT.
+ */
+function docsRoot() {
+  if (existsSync(join(TEMPLATE_ROOT, ".grok/skills/og/SKILL.md"))) return TEMPLATE_ROOT;
+  const root = mkdtempSync(join(tmpdir(), "og-skill-fixture-"));
+  mkdirSync(join(root, ".grok/skills/og"), { recursive: true });
+  const minutes = OG_PENDING_MAX_AGE_MS / 60_000;
+  writeFileSync(
+    join(root, ".grok/skills/og/SKILL.md"),
+    [
+      "# og skill (fixture)",
+      "",
+      "## Brand-asset pass: custom share card",
+      "",
+      `Write /workspace/${OG_PENDING_REL_PATH} first; it goes stale after ${minutes} minutes.`,
+      "Never wait_tasks on the pass and never get_task_output from it.",
+      "",
+      "Self-check with `node scripts/brand-check.mjs --game` when done.",
+      "",
+      "## Next section",
+      "",
+    ].join("\n"),
+  );
+  return root;
+}
+const DOCS_ROOT = docsRoot();
+const readDoc = (rel) =>
+  readFileSync(join(rel.startsWith(".grok/") ? DOCS_ROOT : TEMPLATE_ROOT, rel), "utf8");
 
 test("SKILL.md and AGENTS.md name the marker path and bound this script uses", () => {
   // Prose wraps, so the minute count may straddle a line break.

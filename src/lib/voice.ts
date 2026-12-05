@@ -82,7 +82,7 @@ const SMALL_TALK = [
 
 /** True for a greeting, small talk or filler: such a turn must never pull stored memories into the prompt. */
 export function isSmallTalk(text: string): boolean {
-  let t = norm(text).replace(/\b(?:mister|mr)\.? brain\b|\bbrain\b/g, " ").replace(/\s+/g, " ").trim();
+  const t = norm(text).replace(/\b(?:mister|mr)\.? brain\b|\bbrain\b/g, " ").replace(/\s+/g, " ").trim();
   if (!t) return true;
   if (t.split(" ").length > 8) return false;
   if (SMALL_TALK.some((re) => re.test(t))) return true;

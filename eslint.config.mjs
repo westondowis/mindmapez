@@ -14,6 +14,8 @@ export default tseslint.config(
       ".vercel/**",
       ".nitro/**",
       "node_modules/**",
+      // Vendored third-party bundles (public/draco/*) and static assets.
+      "public/**",
       "src/routeTree.gen.ts",
     ],
   },
@@ -40,6 +42,23 @@ export default tseslint.config(
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
       "@typescript-eslint/no-explicit-any": "off",
+    },
+  },
+  // Browser-extension sources run against the extension API globals.
+  {
+    files: ["extensions/**/*.js"],
+    languageOptions: {
+      globals: {
+        chrome: "readonly",
+        browser: "readonly",
+        window: "readonly",
+        document: "readonly",
+        fetch: "readonly",
+        console: "readonly",
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
+        URL: "readonly",
+      },
     },
   },
   // Disable rules that conflict with Prettier formatting.

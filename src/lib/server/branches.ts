@@ -72,7 +72,7 @@ export const createBranch = createServerFn({ method: "POST" })
     await ensureUserSettings(sql, context.userId);
     const concepts = await loadUserConcepts(context.userId);
 
-    let parentId = data.parentId ?? null;
+    const parentId = data.parentId ?? null;
     let sectorId = data.sectorId ?? null;
     let depth = 0;
 

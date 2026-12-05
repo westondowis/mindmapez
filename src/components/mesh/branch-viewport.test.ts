@@ -21,13 +21,17 @@ test("the branch viewport locks both page scroll ancestors and restores exact pr
   assert.deepEqual(html.style, { overflow: "auto", overscrollBehavior: "contain" });
   assert.deepEqual(body.style, { overflow: "scroll", overscrollBehavior: "" });
 });
-test("branch detail is portaled with a pass-through wrapper and interactive card", () => {
+test("branch detail is an in-canvas overlay with a pass-through wrapper and interactive card", () => {
   const source = readFileSync(new URL("./branch-detail-overlay.tsx", import.meta.url), "utf8");
-  assert.match(source, /createPortal/);
-  assert.match(source, /document\.body/);
-  assert.match(source, /pointer-events-none fixed inset-0 z-40/);
+  // Rendered inside the canvas frame (not portaled to document.body), so it
+  // inherits the viewport's bounds and cannot resize or cover the canvas.
+  assert.doesNotMatch(source, /createPortal/);
+  assert.match(source, /pointer-events-none absolute inset-0 z-30[^"\n]*"[^>]*data-testid="branch-detail-overlay"/);
   assert.match(source, /pointer-events-auto/);
   assert.match(source, /aria-label="Close branch details"/);
+  assert.match(source, /aria-label="Collapse branch details"/);
+  const canvas = readFileSync(new URL("./mesh-canvas.tsx", import.meta.url), "utf8");
+  assert.match(canvas, /<BranchDetailOverlay/);
 });
 test("selection cannot resize the canvas or queue focus auto-panning", () => {
   const source = readFileSync(new URL("./mesh-canvas.tsx", import.meta.url), "utf8");
