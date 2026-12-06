@@ -420,10 +420,17 @@ export function createNetherAudio(env: NetherAudioEnv): NetherAudio {
 /* UI sound effects: three MP3s decoded once into AudioBuffers.        */
 /* ------------------------------------------------------------------ */
 
+/**
+ * The ONE runtime volume for every UI cue. The three files are mastered to the same loudness
+ * (-14.8 LUFS integrated, peak <= -1.8 dBFS; see sfx-src/normalize.sh), so cues carry no gain of their own:
+ * change this number to move all of them together.
+ */
+export const UI_SFX_LEVEL = 0.35;
+
 export const UI_SFX = {
-  hover: { url: "/sfx/UI%20Mouse%20Interaction.mp3", gain: 0.35 },
-  warp: { url: "/sfx/Through%20blackhole.mp3", gain: 0.45 },
-  saved: { url: "/sfx/Saved%20Memory1.mp3", gain: 0.45 },
+  hover: { url: "/sfx/UI%20Mouse%20Interaction.mp3", gain: 1 },
+  warp: { url: "/sfx/Through%20blackhole.mp3", gain: 1 },
+  saved: { url: "/sfx/Saved%20Memory1.mp3", gain: 1 },
   /** Rapid pointer sweeps across sector pills must not stack hover cues. */
   hoverCooldownMs: 120,
 } as const;
@@ -497,7 +504,7 @@ export function createUiSfx(env: UiSfxEnv): UiSfx {
     const src = c.createBufferSource();
     src.buffer = buf;
     const g = c.createGain();
-    g.gain.setValueAtTime(UI_SFX[name].gain, c.currentTime);
+    g.gain.setValueAtTime(UI_SFX_LEVEL * UI_SFX[name].gain, c.currentTime);
     src.connect(g as never);
     g.connect(c.destination as never);
     src.onended = () => {

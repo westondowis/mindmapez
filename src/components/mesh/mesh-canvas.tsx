@@ -60,18 +60,15 @@ import type { IngestItem } from "@/lib/ingest";
 import { saveIngestItem } from "@/lib/digestion/client-save";
 import { memoryContentLength, synapseLayout } from "@/lib/synapse";
 import {
-  BRANCH_RADIUS,
   SAFE_MARGIN,
   MIN_FAN_SIDE,
-  bowSideFor,
+  MEMORY_BOX,
   getMemoryCellCount,
   memoryNodeOrigin,
-  routeMemory,
-  spreadSomaY,
-  terminalAngles,
-  tierFor,
   translateRoute,
+  type MemoryRoute,
 } from "@/lib/synapse-route";
+import { placeMemories } from "@/lib/memory-placement";
 import { edgeTypes, nodeTypes } from "./nodes";
 import { PORTAL_EVENT } from "./black-hole-portal";
 import { runPortalWarp } from "./portal-warp";
@@ -163,7 +160,7 @@ function toTourElements(
   graph: GraphPayload,
   filter: string | null,
   focusId: string | null,
-  memory: { openId: string | null; onEdit: (id: string) => void; onDismiss: () => void },
+  memory: { openId: string | null; onEdit: (id: string) => void; onDismiss: () => void; onOpenCluster?: (branchId: string) => void },
 ) {
   const now = Date.now();
   const cats = graph.concepts.filter((c) => !c.parentId);
@@ -299,7 +296,7 @@ function toBranchElements(
   expanded: Set<string>,
   editingId: string | null,
   sectors: BrainSector[],
-  memory: { openId: string | null; onEdit: (id: string) => void; onDismiss: () => void },
+  memory: { openId: string | null; onEdit: (id: string) => void; onDismiss: () => void; onOpenCluster?: (branchId: string) => void },
   safeX: { minX: number; maxX: number } | null = null,
   frameH = 0,
 ) {
@@ -476,73 +473,75 @@ function toBranchElements(
       },
     });
   });
-  const memories = memoriesForBranch(graph.memories, graph.connections, current.id);
+  // Newest memories claim the best wing slots; the rest collapse into one "+N more" node.
+  const memories = [...memoriesForBranch(graph.memories, graph.connections, current.id)].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+  );
   const hub = nodes.find((n) => n.id === current.id)?.position ?? { x: 0, y: 0 };
-  // Every memory docks on the ring of the branch it belongs to; the axon bends to stay inside the safe band.
-  const ringCenter = { x: hub.x + 56, y: hub.y + 32 };
-  const angles = terminalAngles(memories.length);
-  const routeOpts = memories.map((m, i) => ({
-    center: ringCenter,
-    radius: BRANCH_RADIUS,
-    angleDeg: angles[i]!,
-    cellCount: getMemoryCellCount(memoryContentLength(m) || (m.title?.length ?? 0)),
+  // Node frame: React Flow centres nodes (nodeOrigin 0.5), memories are positioned by their top-left, so
+  // the frame is the flow frame shifted by half a memory box.
+  const FRAME = { x: MEMORY_BOX.w / 2, y: (MEMORY_BOX.h) / 2 };
+  const toFrame = (p: { x: number; y: number }) => ({ x: p.x + FRAME.x, y: p.y + FRAME.y });
+  const hubC = toFrame(hub);
+  const kidCenters = kids.map((k) => toFrame(nodes.find((n) => n.id === k.id)?.position ?? hub));
+  const placement = placeMemories({
+    hubC,
+    children: kidCenters,
+    cells: memories.map((m) => getMemoryCellCount(memoryContentLength(m) || (m.title?.length ?? 0))),
     // The measured band can be stale or squeezed mid-animation; never let it pinch the fan closer
-    // than MIN_FAN_SIDE to the hub, or every axon stacks into one overlapping column.
-    minX: safeX ? Math.min(safeX.minX, ringCenter.x - MIN_FAN_SIDE) : undefined,
-    maxX: safeX ? Math.max(safeX.maxX, ringCenter.x + MIN_FAN_SIDE) : undefined,
-    bowSide: bowSideFor(angles[i]!, i),
-    tier: tierFor(i),
-  }));
-  // Keep somas on each arc at least a label-height apart so neighbours never stack.
-  const somaYs: (number | undefined)[] = routeOpts.map(() => undefined);
-  for (const arc of [(a: number) => a > 90 && a < 270, (a: number) => !(a > 90 && a < 270)]) {
-    const idx = routeOpts.map((_, i) => i).filter((i) => arc(angles[i]!));
-    const raw = idx.map((i) => routeMemory(routeOpts[i]!).soma.y);
-    const order = idx.map((_, k) => k).sort((a, b) => raw[a]! - raw[b]!);
-    // Tall phone frames get more air between neighbours so the fan fills the screen instead of huddling.
-    const gap = Math.min(120, Math.max(62, Math.round(frameH / (idx.length + 3))));
-    const spread = spreadSomaY(order.map((k) => raw[k]!), gap);
-    order.forEach((k, r) => { somaYs[idx[k]!] = spread[r]; });
-  }
-  memories.forEach((m, i) => {
-    const created = new Date(m.createdAt).getTime();
-    const chars = memoryContentLength(m) || (m.title?.length ?? 0);
-    const abs = routeMemory({ ...routeOpts[i]!, somaY: somaYs[i] });
-    const { x, y } = memoryNodeOrigin(abs.soma);
-    const route = translateRoute(abs, -x, -y);
+    // than MIN_FAN_SIDE to the hub.
+    minX: safeX ? Math.min(safeX.minX, hubC.x - MIN_FAN_SIDE) : undefined,
+    maxX: safeX ? Math.max(safeX.maxX, hubC.x + MIN_FAN_SIDE) : undefined,
+  });
+  const ringCenter = placement.ringC;
+  const pushMemoryNode = (id: string, route: MemoryRoute, data: Record<string, unknown>) => {
+    const { x, y } = memoryNodeOrigin(route.soma);
     const rel = { x: ringCenter.x - x, y: ringCenter.y - y };
     nodes.push({
-      id: m.id,
+      id,
       type: "memory",
       position: { x, y },
       draggable: false,
       data: {
-        title: m.title,
-        kind: m.nodeKind,
-        importance: m.importance,
-        recent: now - created < 1000 * 60 * 60 * 36,
-        glow: m.accessCount >= 4 || m.importance >= 5,
-        emoji: m.emoji,
-        color: m.color,
+        ...data,
         synapse: true,
-        contentLength: chars,
-        route,
+        route: translateRoute(route, -x, -y),
         ringCenter: rel,
         offset: { x: x - hub.x, y: y - hub.y },
         anchorId: current.id,
-        expanded: memory.openId === m.id,
-        onEdit: () => memory.onEdit(m.id),
-        onDismiss: memory.onDismiss,
       },
     });
-    edges.push({
-      id: `mem-${m.id}`,
-      source: current.id,
-      target: m.id,
-      animated: false,
-      style: { stroke: "transparent", strokeWidth: 0 },
+    edges.push({ id: `mem-${id}`, source: current.id, target: id, animated: false, style: { stroke: "transparent", strokeWidth: 0 } });
+  };
+  memories.forEach((m, i) => {
+    const slot = placement.placed[i];
+    if (!slot) return;
+    const created = new Date(m.createdAt).getTime();
+    const chars = memoryContentLength(m) || (m.title?.length ?? 0);
+    pushMemoryNode(m.id, slot.route, {
+      title: m.title,
+      kind: m.nodeKind,
+      importance: m.importance,
+      recent: now - created < 1000 * 60 * 60 * 36,
+      glow: m.accessCount >= 4 || m.importance >= 5,
+      emoji: m.emoji,
+      color: m.color,
+      contentLength: chars,
+      expanded: memory.openId === m.id,
+      onEdit: () => memory.onEdit(m.id),
+      onDismiss: memory.onDismiss,
     });
   });
+  if (placement.cluster && placement.overflow > 0) {
+    pushMemoryNode(`${current.id}::more`, placement.cluster.route, {
+      title: `+${placement.overflow} more`,
+      kind: "note",
+      importance: 0,
+      recent: false,
+      glow: false,
+      cluster: { count: placement.overflow, onOpen: () => memory.onOpenCluster?.(current.id) },
+    });
+  }
   if (typeof draftParent === "string") {
     const origin = nodes.find((n) => n.id === draftParent)?.position ?? { x: 0, y: 0 };
     nodes.push({
@@ -712,7 +711,16 @@ export function MeshCanvas({
   }, [sectorId, branchId]);
 
   const built = useMemo(() => {
-    const memory = { openId: openMemoryId, onEdit: editMemory, onDismiss: dismissMemory };
+    const memory = {
+      openId: openMemoryId,
+      onEdit: editMemory,
+      onDismiss: dismissMemory,
+      // The "+N more" node opens the branch panel, which lists every memory on the branch.
+      onOpenCluster: (branchId: string) => {
+        setOpenMemoryId(null);
+        setDetailBranchId(branchId);
+      },
+    };
     if (touring) return toTourElements(graph, tourFilter, tourFocus, memory);
     if (!sectorId) return { nodes: [] as Node[], edges: [] as Edge[] };
     return toBranchElements(
@@ -728,7 +736,7 @@ export function MeshCanvas({
       safeX,
       frameH,
     );
-  }, [safeX, frameH, graph, touring, tourFilter, tourFocus, sectorId, branchId, selectedId, composing, draftParent, expanded, editing, openMemoryId, editMemory, dismissMemory]);
+  }, [safeX, frameH, graph, touring, tourFilter, tourFocus, sectorId, branchId, selectedId, composing, draftParent, expanded, editing, openMemoryId, editMemory, dismissMemory, setDetailBranchId]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(built.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(built.edges);
@@ -1130,6 +1138,11 @@ export function MeshCanvas({
               return;
             }
             if (node.type === "memory") {
+              const cluster = (node.data as { cluster?: { onOpen: () => void } }).cluster;
+              if (cluster) {
+                cluster.onOpen();
+                return;
+              }
               setDetailBranchId(null);
               setOpenMemoryId(node.id);
               return;
@@ -1266,6 +1279,11 @@ export function MeshCanvas({
               return;
             }
             if (node.type === "memory") {
+              const cluster = (node.data as { cluster?: { onOpen: () => void } }).cluster;
+              if (cluster) {
+                cluster.onOpen();
+                return;
+              }
               setDetailBranchId(null);
               setOpenMemoryId(node.id);
               return;

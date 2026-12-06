@@ -5,6 +5,7 @@ import {
   THUNDER,
   brownNoise,
   UI_SFX,
+  UI_SFX_LEVEL,
   createNetherAudio,
   createUiSfx,
   isMediaPlaying,
@@ -440,7 +441,7 @@ describe("UI sound effects", () => {
     await h.sfx.preload();
     assert.equal(h.sfx.play("warp"), true);
     assert.equal(h.sfx.play("saved"), true);
-    assert.deepEqual(h.gainValues, [0.45, 0.45]);
+    assert.deepEqual(h.gainValues, [UI_SFX_LEVEL, UI_SFX_LEVEL]);
     assert.equal(h.sources.length, 2);
     assert.equal(h.resumed(), 2);
   });
@@ -455,7 +456,8 @@ describe("UI sound effects", () => {
     assert.equal(h.sfx.play("hover"), true);
     assert.equal(h.sfx.play("warp"), true);
     assert.equal(h.sfx.play("warp"), true);
-    assert.deepEqual(h.gainValues.slice(0, 2), [0.35, 0.35]);
+    assert.deepEqual(h.gainValues.slice(0, 2), [UI_SFX_LEVEL, UI_SFX_LEVEL]);
+    assert.equal(new Set(Object.values(UI_SFX).map((c) => (typeof c === "number" ? 1 : c.gain))).size, 1, "no per-cue gain offsets");
   });
 
   test("skips when locked, muted, still decoding, or while the assistant is talking", async () => {

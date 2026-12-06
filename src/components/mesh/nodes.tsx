@@ -51,6 +51,8 @@ export type MemoryNodeData = {
   onEdit?: () => void;
   onDismiss?: () => void;
   focused?: boolean;
+  /** Set on the "+N more" node that stands in for memories that did not fit on the wings. */
+  cluster?: { count: number; onOpen: () => void };
 };
 
 export function MeNode({ data }: NodeProps) {
@@ -408,8 +410,9 @@ export function MemoryNode({ id, data }: NodeProps) {
         ) : null}
         {/* title beside the soma, on the side away from the branch so it never crosses the axon */}
         <p
-          className="absolute max-w-[7.5rem] truncate text-xs text-foreground/80"
+          className={cn("absolute max-w-[7.5rem] truncate text-xs", d.cluster ? "font-medium text-primary" : "text-foreground/80")}
           style={{ left: somaX, top: somaY + 17, transform: "translateX(-50%)" }}
+          aria-label={d.cluster ? `${d.cluster.count} more memories on this branch. Open the list.` : undefined}
         >
           {d.title}
         </p>

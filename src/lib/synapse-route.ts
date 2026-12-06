@@ -141,9 +141,11 @@ export type RouteOptions = {
   tier?: number;
   /** Forces the soma's y (used to keep neighbouring somas apart after clamping). */
   somaY?: number;
+  /** Exact distance from the fork base to the soma; overrides the cell-count and tier derived reach. */
+  reach?: number;
 };
 
-const TIER_STEP = 44;
+export const TIER_STEP = 44;
 const MIN_CHORD = 84;
 const MAX_BOW = 700;
 
@@ -163,7 +165,7 @@ export function routeMemory(o: RouteOptions): MemoryRoute {
   const terminal = pointOnRing(o.center, radius, o.angleDeg);
   const forkBase = { x: terminal.x + dir.x * FORK_LEN, y: terminal.y + dir.y * FORK_LEN };
 
-  const reach = Math.max(MIN_CHORD, targetLength * 0.72) + (o.tier ?? 0) * TIER_STEP;
+  const reach = o.reach ?? Math.max(MIN_CHORD, targetLength * 0.72) + (o.tier ?? 0) * TIER_STEP;
   let soma = { x: forkBase.x + dir.x * reach, y: forkBase.y + dir.y * reach };
   const lo = o.minX ?? -Infinity;
   const hi = o.maxX ?? Infinity;
