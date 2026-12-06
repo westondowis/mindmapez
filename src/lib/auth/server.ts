@@ -210,6 +210,12 @@ export const auth = betterAuth({
   // flicker-prevention guidance (gate on `isPending`; SSR the session).
   session: { cookieCache: { enabled: true, maxAge: 300 } },
 
+  // Rethrow non-API exceptions (DB unreachable, missing table, unreadable hash) out of
+  // `auth.handler` so `/api/auth/$` can answer with a JSON 500 naming the cause.
+  // Without this Better Auth returns an empty-bodied 500 and the login screen can
+  // only say "Sign-in failed (HTTP 500)". APIErrors (401/403/…) are unaffected.
+  onAPIError: { throw: true },
+
   // Local email/password — toggled only via `./email-password` (not a plugin).
   ...(emailAndPasswordEnabled ? { emailAndPassword: { enabled: true } } : {}),
 
