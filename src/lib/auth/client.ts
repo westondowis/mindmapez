@@ -1,6 +1,7 @@
 import { genericOAuthClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
 import { runPreSignInSignOut, runSignOut } from "../../../scripts/sign-out-plan.mjs";
+import { AuthRequestError } from "./auth-error";
 import { GROK_PROVIDERS } from "./providers";
 
 /**
@@ -101,7 +102,8 @@ export async function signIn(
   opts: { callbackURL?: string; errorCallbackURL?: string } = {},
 ): Promise<void> {
   const callbackURL = opts.callbackURL ?? "/";
-  const errorCallbackURL = opts.errorCallbackURL ?? "/";
+  // The login page reads `?error=` and shows it; "/" would bounce the visitor and drop the cause.
+  const errorCallbackURL = opts.errorCallbackURL ?? "/login";
 
   // Open the popup SYNCHRONOUSLY on the user gesture — before any await
   // (including signOut). Awaiting first drops user-gesture privilege in some
@@ -148,7 +150,8 @@ export async function signIn(
     callbackURL,
     errorCallbackURL,
   });
-  if (error) throw new Error(error.message ?? "Sign-in failed");
+  if (error) throw new AuthRequestError(error);
+  if (!data?.url) throw new AuthRequestError({ message: "The sign-in server did not return a provider URL" });
   if (data?.url) window.location.href = data.url;
 }
 

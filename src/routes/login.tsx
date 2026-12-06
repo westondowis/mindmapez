@@ -1,8 +1,9 @@
 import { createFileRoute, Navigate } from "@tanstack/react-router";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useAuthGate } from "@/components/require-auth";
+import { AuthRequestError, describeAuthError, oauthErrorFromSearch } from "@/lib/auth/auth-error";
 import { GROK_PROVIDERS, authClient, authEnabled, signIn } from "@/lib/auth/client";
 
 export const Route = createFileRoute("/login")({ component: Login });
@@ -33,6 +34,14 @@ function Login() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"email" | "oauth" | null>(null);
 
+  // The OAuth callback redirects here with `?error=<code>`; show it instead of a silent bounce.
+  useEffect(() => {
+    const fromCallback = oauthErrorFromSearch(window.location.search);
+    if (!fromCallback) return;
+    console.error("[auth] OAuth callback error:", window.location.search);
+    setError(fromCallback);
+  }, []);
+
   if (!waiting && user) {
     return <Navigate to="/" />;
   }
@@ -54,18 +63,19 @@ function Login() {
           name: name || email.split("@")[0],
           fetchOptions,
         });
-        if (err) throw new Error(err.message ?? "Could not create account");
+        if (err) throw new AuthRequestError(err, "Could not create account");
       } else {
         const { error: err } = await authClient.signIn.email({
           email,
           password,
           fetchOptions,
         });
-        if (err) throw new Error(err.message ?? "Could not sign in");
+        if (err) throw new AuthRequestError(err, "Could not sign in");
       }
       await authClient.getSession();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign-in failed");
+      console.error("[auth] sign-in failed:", err instanceof AuthRequestError ? err.detail : err);
+      setError(err instanceof Error ? err.message : describeAuthError(err));
     } finally {
       setBusy(null);
     }
@@ -77,7 +87,8 @@ function Login() {
     try {
       await signIn(providerId, { callbackURL: "/" });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Sign-in failed");
+      console.error("[auth] sign-in failed:", err instanceof AuthRequestError ? err.detail : err);
+      setError(err instanceof Error ? err.message : describeAuthError(err));
     } finally {
       setBusy(null);
     }
