@@ -26,6 +26,9 @@ import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as MemoryIdRouteImport } from './routes/memory.$id'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiBridgeActionsRouteImport } from './routes/api/bridge/actions'
+import { Route as ApiV1SplatRouteImport } from './routes/api/v1/$'
+import { Route as ApiSettingsApiKeysIndexRouteImport } from './routes/api/settings/api-keys/index'
+import { Route as ApiSettingsApiKeysIdRouteImport } from './routes/api/settings/api-keys/$id'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -112,6 +115,21 @@ const ApiBridgeActionsRoute = ApiBridgeActionsRouteImport.update({
   path: '/api/bridge/actions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiV1SplatRoute = ApiV1SplatRouteImport.update({
+  id: '/api/v1/$',
+  path: '/api/v1/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSettingsApiKeysIndexRoute = ApiSettingsApiKeysIndexRouteImport.update({
+  id: '/api/settings/api-keys/',
+  path: '/api/settings/api-keys/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSettingsApiKeysIdRoute = ApiSettingsApiKeysIdRouteImport.update({
+  id: '/api/settings/api-keys/$id',
+  path: '/api/settings/api-keys/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -131,6 +149,9 @@ export interface FileRoutesByFullPath {
   '/memory/$id': typeof MemoryIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/bridge/actions': typeof ApiBridgeActionsRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
+  '/api/settings/api-keys/$id': typeof ApiSettingsApiKeysIdRoute
+  '/api/settings/api-keys/': typeof ApiSettingsApiKeysIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -150,6 +171,9 @@ export interface FileRoutesByTo {
   '/memory/$id': typeof MemoryIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/bridge/actions': typeof ApiBridgeActionsRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
+  '/api/settings/api-keys/$id': typeof ApiSettingsApiKeysIdRoute
+  '/api/settings/api-keys': typeof ApiSettingsApiKeysIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -170,6 +194,9 @@ export interface FileRoutesById {
   '/memory/$id': typeof MemoryIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/bridge/actions': typeof ApiBridgeActionsRoute
+  '/api/v1/$': typeof ApiV1SplatRoute
+  '/api/settings/api-keys/$id': typeof ApiSettingsApiKeysIdRoute
+  '/api/settings/api-keys/': typeof ApiSettingsApiKeysIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -191,6 +218,9 @@ export interface FileRouteTypes {
     | '/memory/$id'
     | '/api/auth/$'
     | '/api/bridge/actions'
+    | '/api/v1/$'
+    | '/api/settings/api-keys/$id'
+    | '/api/settings/api-keys/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -210,6 +240,9 @@ export interface FileRouteTypes {
     | '/memory/$id'
     | '/api/auth/$'
     | '/api/bridge/actions'
+    | '/api/v1/$'
+    | '/api/settings/api-keys/$id'
+    | '/api/settings/api-keys'
   id:
     | '__root__'
     | '/'
@@ -229,6 +262,9 @@ export interface FileRouteTypes {
     | '/memory/$id'
     | '/api/auth/$'
     | '/api/bridge/actions'
+    | '/api/v1/$'
+    | '/api/settings/api-keys/$id'
+    | '/api/settings/api-keys/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -249,6 +285,9 @@ export interface RootRouteChildren {
   MemoryIdRoute: typeof MemoryIdRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiBridgeActionsRoute: typeof ApiBridgeActionsRoute
+  ApiV1SplatRoute: typeof ApiV1SplatRoute
+  ApiSettingsApiKeysIdRoute: typeof ApiSettingsApiKeysIdRoute
+  ApiSettingsApiKeysIndexRoute: typeof ApiSettingsApiKeysIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -372,6 +411,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiBridgeActionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/v1/$': {
+      id: '/api/v1/$'
+      path: '/api/v1/$'
+      fullPath: '/api/v1/$'
+      preLoaderRoute: typeof ApiV1SplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/settings/api-keys/': {
+      id: '/api/settings/api-keys/'
+      path: '/api/settings/api-keys'
+      fullPath: '/api/settings/api-keys/'
+      preLoaderRoute: typeof ApiSettingsApiKeysIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/settings/api-keys/$id': {
+      id: '/api/settings/api-keys/$id'
+      path: '/api/settings/api-keys/$id'
+      fullPath: '/api/settings/api-keys/$id'
+      preLoaderRoute: typeof ApiSettingsApiKeysIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -393,6 +453,9 @@ const rootRouteChildren: RootRouteChildren = {
   MemoryIdRoute: MemoryIdRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiBridgeActionsRoute: ApiBridgeActionsRoute,
+  ApiV1SplatRoute: ApiV1SplatRoute,
+  ApiSettingsApiKeysIdRoute: ApiSettingsApiKeysIdRoute,
+  ApiSettingsApiKeysIndexRoute: ApiSettingsApiKeysIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

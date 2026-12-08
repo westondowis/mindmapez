@@ -4,6 +4,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { AccountSignOut } from "@/components/account-sign-out";
 import { AddMemoryTool } from "@/components/add-memory-tool";
+import { ApiKeysCard } from "@/components/api-keys-card";
 import { DriveBackupCard } from "@/components/drive-backup-card";
 import { AppShell } from "@/components/app-shell";
 import { BrainPersonalityCard } from "@/components/brain-personality";
@@ -157,6 +158,7 @@ function SettingsPage() {
             <Link to="/connectors">Connect apps &amp; agents</Link>
           </Button>
         </section>
+        <ApiKeysCard />
         <DriveBackupCard />
         <section className="mt-4 rounded-xl border border-highlight/40 bg-card p-5">
           <h2 className="font-display text-xl">Backup & restore</h2>
