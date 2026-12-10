@@ -555,7 +555,10 @@ const shared = createNetherAudio({
   onUnlock: () => {
     try {
       const nav = navigator as Navigator & { audioSession?: { type: string } };
-      if (nav.audioSession) nav.audioSession.type = "playback";
+      // Never override a live voice session: "playback" silences mic capture on iOS.
+      if (nav.audioSession && nav.audioSession.type !== "play-and-record") {
+        nav.audioSession.type = "playback";
+      }
     } catch {
       // Unsupported or locked down: the default session still plays on desktop.
     }
