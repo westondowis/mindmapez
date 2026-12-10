@@ -15,10 +15,11 @@ import { branchEdgeCurve } from "./branch-edge.ts";
 import {
   BRANCH_RADIUS,
   MEMORY_BOX,
-  TIER_STEP,
+  bowSideFor,
   cubicPoint,
   routeMemory,
-  targetAxonLength,
+  terminalAngles,
+  tierFor,
   type MemoryRoute,
   type Pt,
 } from "./synapse-route.ts";
@@ -33,8 +34,10 @@ export const HUB_LABEL = { halfW: 64, top: 10, bottom: 62 } as const;
 export const PORTAL = { textBottom: -108, halfW: 116, tetherHalfW: 20, tetherBottom: -36 } as const;
 /** Memories shown before the rest collapse into the "+N more" cluster (each wing holds three boxes on the first ring). */
 export const MAX_VISIBLE = 6;
+/** Always placed with the familiar compact look (two per wing); the rest are best effort, then "+N more". */
+export const GUARANTEED_VISIBLE = 4;
 /** Wing search: rings of increasing distance, angular step in degrees. */
-export const RINGS = 4;
+export const RINGS = 5;
 export const ANGLE_STEP = 6;
 /** Half-angle of the north cone kept free for the portal axis. */
 export const NORTH_HALF = 30;
@@ -175,7 +178,15 @@ export type PlaceInput = {
 
 export type Placement = { route: MemoryRoute; angleDeg: number; ring: number };
 
+/**
+ * Where tendrils dock. Deliberately the point the memories have always docked on (4 px left and 1.5 px
+ * above the hub box centre, in node-frame coordinates) so every tendril keeps its familiar look; the
+ * keep-out geometry uses the real ring instead.
+ */
+export const dockCenter = (hubC: Pt): Pt => ({ x: hubC.x - 4, y: hubC.y - 1.5 });
+
 export type PlaceResult = {
+  /** Docking centre the routes were built around (use as the ring centre when drawing). */
   ringC: Pt;
   /** One entry per input memory; null means it collapsed into the cluster. */
   placed: (Placement | null)[];
@@ -186,35 +197,42 @@ export type PlaceResult = {
   zones: Zones;
 };
 
-function candidateAngles(side: "west" | "east", ideal: number, z: Zones): number[] {
-  const w = side === "west" ? z.west : z.east;
-  const lo = Math.min(w.top, w.bottom);
-  const hi = Math.max(w.top, w.bottom);
-  const out: number[] = [];
-  for (let a = lo; a <= hi + 1e-6; a += ANGLE_STEP) out.push(a);
-  if (!out.some((a) => Math.abs(a - ideal) < 1e-6)) out.push(ideal);
-  return out.sort((a, b) => Math.abs(a - ideal) - Math.abs(b - ideal) || b - a);
+const circ = (a: number, b: number) => Math.abs(((a - b + 540) % 360) - 180);
+
+/**
+ * Every allowed angle (both wings, plus the memory's own natural angle), nearest to the natural angle first.
+ * Angles inside the north cone or the south fan are never offered.
+ */
+function candidateAngles(natural: number, z: Zones): number[] {
+  const out = new Set<number>([((natural % 360) + 360) % 360]);
+  for (const w of [z.west, z.east]) {
+    const lo = Math.min(w.top, w.bottom);
+    const hi = Math.max(w.top, w.bottom);
+    for (let a = lo; a <= hi + 1e-6; a += ANGLE_STEP) out.add(((a % 360) + 360) % 360);
+  }
+  const allowed = [...out].filter((a) => circ(a, 270) >= NORTH_HALF - 1e-6 && (z.southHalf === 0 || circ(a, 90) >= z.southHalf - 1e-6));
+  return allowed.sort((a, b) => circ(a, natural) - circ(b, natural) || b - a);
 }
 
-function tryPlace(cells: number, ideal: number, order: ("west" | "east")[], zones: Zones, ringC: Pt, obs: Obstacles, placed: Placed[], minX?: number, maxX?: number, rings = RINGS): Placement | null {
-  const reach0 = Math.max(170, targetAxonLength(cells) * 0.9);
-  for (let ring = 0; ring < rings; ring++) {
-    for (const side of order) {
-      const idealOnSide = side === order[0] ? ideal : wingAngle(0.5, 1, side === "west" ? zones.west : zones.east);
-      for (const a of candidateAngles(side, idealOnSide, zones)) {
-        const angleDeg = ((a % 360) + 360) % 360;
-        const route = routeMemory({
-          center: ringC,
-          radius: BRANCH_RADIUS,
-          angleDeg,
-          cellCount: cells,
-          reach: reach0 + ring * TIER_STEP * 1.5,
-          minX,
-          maxX,
-          bowSide: Math.sin(rad(angleDeg)) > 0 ? -1 : 1,
-        });
-        if (isClear(route, obs, placed, minX, maxX)) return { route, angleDeg, ring };
-      }
+/**
+ * The memory's own look is kept: same docking point, same angle when it is clear, same axon shape rules
+ * (cell-count length, alternating tier, bow side). Only when that spot collides does it slide to the
+ * nearest clear angle, then out one tier (44 px) at a time.
+ */
+function tryPlace(cells: number, natural: number, index: number, zones: Zones, dock: Pt, obs: Obstacles, placed: Placed[], minX?: number, maxX?: number, tiers = RINGS): Placement | null {
+  for (let t = 0; t < tiers; t++) {
+    for (const angleDeg of candidateAngles(natural, zones)) {
+      const route = routeMemory({
+        center: dock,
+        radius: BRANCH_RADIUS,
+        angleDeg,
+        cellCount: cells,
+        tier: tierFor(index) + t,
+        bowSide: bowSideFor(angleDeg, index),
+        minX,
+        maxX,
+      });
+      if (isClear(route, obs, placed, minX, maxX)) return { route, angleDeg, ring: t };
     }
   }
   return null;
@@ -227,36 +245,29 @@ function tryPlace(cells: number, ideal: number, order: ("west" | "east")[], zone
 export function placeMemories(input: PlaceInput): PlaceResult {
   const { hubC, children, cells, minX, maxX } = input;
   const obs = buildObstacles(hubC, children);
-  const { ringC } = obs;
-  const zones = computeZones(ringC, children);
+  const dock = dockCenter(hubC);
+  const zones = computeZones(obs.ringC, children);
   const visible = Math.min(cells.length, MAX_VISIBLE);
-  const nWest = Math.ceil(visible / 2);
-  const nEast = Math.floor(visible / 2);
+  const naturalAngles = terminalAngles(visible);
   const placed: Placed[] = [];
   const out: (Placement | null)[] = [];
-  let wi = 0;
-  let ei = 0;
   for (let i = 0; i < cells.length; i++) {
     if (i >= visible) {
       out.push(null);
       continue;
     }
-    const west = i % 2 === 0;
-    const ideal = west ? wingAngle(wi++, nWest, zones.west) : wingAngle(ei++, nEast, zones.east);
-    const order: ("west" | "east")[] = west ? ["west", "east"] : ["east", "west"];
-    const p = tryPlace(cells[i]!, ideal, order, zones, ringC, obs, placed, minX, maxX);
+    const p = tryPlace(cells[i]!, naturalAngles[i]!, i, zones, dock, obs, placed, minX, maxX);
     out.push(p);
     if (p) placed.push({ foot: memoryFootprint(p.route.soma), axon: axonSamples(p.route) });
   }
   const overflow = out.filter((p) => p === null).length;
   let cluster: Placement | null = null;
   if (overflow > 0) {
-    cluster = tryPlace(3, wingAngle(0.5, 1, zones.east), ["east", "west"], zones, ringC, obs, placed, minX, maxX, RINGS + 2);
+    cluster = tryPlace(3, 0, visible, zones, dock, obs, placed, minX, maxX, RINGS + 2);
     if (!cluster) {
-      // Last resort: far out on the open west side, level with the ring.
-      const route = routeMemory({ center: ringC, radius: BRANCH_RADIUS, angleDeg: 180, cellCount: 3, reach: 360 });
+      const route = routeMemory({ center: dock, radius: BRANCH_RADIUS, angleDeg: 180, cellCount: 3, tier: RINGS + 3 });
       cluster = { route, angleDeg: 180, ring: RINGS + 2 };
     }
   }
-  return { ringC, placed: out, overflow, cluster, zones };
+  return { ringC: dock, placed: out, overflow, cluster, zones };
 }

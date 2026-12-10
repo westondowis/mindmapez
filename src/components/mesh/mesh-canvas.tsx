@@ -68,7 +68,7 @@ import {
   translateRoute,
   type MemoryRoute,
 } from "@/lib/synapse-route";
-import { placeMemories } from "@/lib/memory-placement";
+import { dockCenter, placeMemories } from "@/lib/memory-placement";
 import { edgeTypes, nodeTypes } from "./nodes";
 import { PORTAL_EVENT } from "./black-hole-portal";
 import { runPortalWarp } from "./portal-warp";
@@ -490,8 +490,8 @@ function toBranchElements(
     cells: memories.map((m) => getMemoryCellCount(memoryContentLength(m) || (m.title?.length ?? 0))),
     // The measured band can be stale or squeezed mid-animation; never let it pinch the fan closer
     // than MIN_FAN_SIDE to the hub.
-    minX: safeX ? Math.min(safeX.minX, hubC.x - MIN_FAN_SIDE) : undefined,
-    maxX: safeX ? Math.max(safeX.maxX, hubC.x + MIN_FAN_SIDE) : undefined,
+    minX: safeX ? Math.min(safeX.minX, dockCenter(hubC).x - MIN_FAN_SIDE) : undefined,
+    maxX: safeX ? Math.max(safeX.maxX, dockCenter(hubC).x + MIN_FAN_SIDE) : undefined,
   });
   const ringCenter = placement.ringC;
   const pushMemoryNode = (id: string, route: MemoryRoute, data: Record<string, unknown>) => {
