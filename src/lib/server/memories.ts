@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { assignSectorFromName, mergeSectors, parseSectorOverrides } from "@/lib/brain";
 import { authMiddleware } from "@/lib/auth/middleware";
-import { getSql } from "@/lib/db";
+import { getSql, withTransaction } from "@/lib/db";
 import { FREE_MEMORY_LIMIT, type MemoryDetail } from "@/lib/types";
 import { newId } from "@/lib/utils";
 import { organizeLocal } from "@/lib/organize";
@@ -17,13 +17,6 @@ import { loadSectorStats } from "@/lib/sector-stats";
 import { mapConcept, mapConnection, mapMemory, mapMemorySummary, memoryDetailColumns, memorySummaryColumns, type MemoryRow } from "./map";
 import { ensureUserSettings } from "./seed";
 
-async function getPlan(userId: string) {
-  const sql = await getSql();
-  const rows = await sql<{ plan: string }>`
-    select plan from user_settings where user_id = ${userId}
-  `;
-  return (rows[0]?.plan === "pro" ? "pro" : "free") as "free" | "pro";
-}
 
 export const listMemories = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
@@ -105,6 +98,7 @@ export const getMemory = createServerFn({ method: "GET" })
   });
 
 export type CreateMemoryInput = {
+  requestId?: string;
   title?: string;
   body: string;
   memoryType: MemoryDetail["memoryType"];
@@ -146,15 +140,6 @@ export async function createMemoryForUser(sql: Sql, userId: string, data: Create
     const context = { userId };
     try {
       await ensureUserSettings(sql, context.userId);
-      const countRows = await sql<{ n: number }>`
-        select count(*)::int as n from memories where user_id = ${context.userId}
-      `;
-      const plan = await getPlan(context.userId);
-      const count = Number(countRows[0]?.n ?? 0);
-      if (plan === "free" && count >= FREE_MEMORY_LIMIT) {
-        return { ok: false as const, error: "Free plan limit reached. Upgrade to Pro for unlimited memories." };
-      }
-
       const raw = [data.title, data.body, data.transcript].filter(Boolean).join("\n");
       let transcript = data.transcript ?? null;
       if (data.memoryType === "voice" && data.mediaUrl && (!transcript || transcript.trim().length < 24)) {
@@ -196,6 +181,18 @@ export async function createMemoryForUser(sql: Sql, userId: string, data: Create
       const sourceUrl = data.sourceUrl?.trim() || null;
       const sourceKind = data.sourceKind?.trim() || null;
 
+      const requestId = data.requestId?.trim() || null;
+      if(requestId && requestId.length>100) throw new Error("Invalid request ID.");
+      return await withTransaction(async sql=>{
+      const [settings] = await sql<{plan:string}>`select plan from user_settings where user_id=${userId} for update`;
+      if(requestId) {
+        const [existing] = await sql.query<MemoryRow>(`select ${memorySummaryColumns()} from memories where user_id = $1 and capture_request_id = $2`,[userId,requestId]);
+        if(existing) return {ok:true as const,memory:mapMemorySummary(existing)};
+      }
+      if(settings?.plan!=="pro"){
+        const [counts]=await sql<{n:number}>`select count(*)::int as n from memories where user_id=${userId}`;
+        if(counts.n>=FREE_MEMORY_LIMIT) return {ok:false as const,error:"Free plan limit reached. Upgrade to Pro for unlimited memories."};
+      }
       let posX: number | null = null;
       let posY: number | null = null;
       if (data.conceptId) {
@@ -217,12 +214,12 @@ export async function createMemoryForUser(sql: Sql, userId: string, data: Create
 
       await sql`
         insert into memories (
-          id, user_id, title, body, memory_type, emotion, importance, ai_impact,
+          id, user_id, capture_request_id, title, body, memory_type, emotion, importance, ai_impact,
           ai_summary, transcript, media_url, media_mime, media_name, node_kind, tags_json,
           emoji, color, position_x, position_y, source_url, source_kind,
           viewer_type, extracted_metadata_json, artifact_state_json, thumb_data_url
         ) values (
-          ${id}, ${context.userId}, ${title}, ${body}, ${data.memoryType}, ${emotion},
+          ${id}, ${context.userId}, ${requestId}, ${title}, ${body}, ${data.memoryType}, ${emotion},
           ${importance}, ${organized.impact}, ${summary}, ${transcript},
           ${mediaUrl}, ${data.mediaMime ?? null}, ${data.mediaName ?? null},
           ${organized.kind}, ${tags}, ${emoji}, ${color}, ${posX}, ${posY},
@@ -304,6 +301,7 @@ export async function createMemoryForUser(sql: Sql, userId: string, data: Create
       );
       await sql`update user_settings set last_saved_at = now() where user_id = ${context.userId}`;
       return { ok: true as const, memory: mapMemorySummary(created[0]!) };
+      });
     } catch (err) {
       console.error("createMemory failed", err);
       return {

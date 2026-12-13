@@ -12,7 +12,8 @@ import { deleteMemory, getMemory, suggestMemoryTags, updateMemory } from "@/lib/
 import { EMOTIONS } from "@/lib/types";
 import { formatDate } from "@/lib/utils";
 import { TagEditor } from "@/components/tag-editor";
-import { MemoryViewer } from "@/components/digestion/memory-viewer";
+import { lazy, Suspense } from "react";
+const MemoryViewer = lazy(()=>import("@/components/digestion/memory-viewer").then(module=>({default:module.MemoryViewer})));
 
 export const Route = createFileRoute("/memory/$id")({ component: MemoryRoute });
 
@@ -86,7 +87,7 @@ function MemoryPage() {
                 Open original{m.sourceKind ? ` · ${m.sourceKind}` : ""}
               </a>
             ) : null}
-            <MemoryViewer memory={m} />
+            <Suspense fallback={<p className="p-6 text-muted-foreground" role="status">Loading memory…</p>}><MemoryViewer memory={m} /></Suspense>
             <div className="mt-6">
               <TagEditor
                 tags={m.tags}

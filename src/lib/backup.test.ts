@@ -51,7 +51,7 @@ describe("mind backup", () => {
     assert.equal(summary.displayName, "Weston");
   });
 
-  it("drops links to missing nodes", () => {
+  it("rejects links to missing nodes", () => {
     const parsed = parseMindBackup({
       format: "mindmesh-backup",
       version: 1,
@@ -59,8 +59,6 @@ describe("mind backup", () => {
       memories: [{ id: "m", title: "M" }],
       memoryConcepts: [{ memoryId: "m", conceptId: "missing" }],
     });
-    assert.equal(parsed.ok, true);
-    if (!parsed.ok) return;
-    assert.equal(parsed.backup.memoryConcepts.length, 0);
+    assert.equal(parsed.ok, false);
   });
 });

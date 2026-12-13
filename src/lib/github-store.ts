@@ -9,6 +9,10 @@ export type GithubConfig = {
   branch: string;
   token: string;
   path: string;
+  revision?: string;
+  savedAt?: string;
+  auto?: boolean;
+  pending?: boolean;
 };
 
 export type GithubEnvelope = {
@@ -34,12 +38,19 @@ export function emptyEnvelope(): GithubEnvelope {
   };
 }
 
-export function loadGithubConfig(): GithubConfig | null {
-  if (typeof localStorage === "undefined") return null;
+export function loadGithubConfig(userId: string): GithubConfig | null {
+  if (typeof sessionStorage === "undefined") return null;
+  localStorage.removeItem(GITHUB_CONFIG_KEY);
   try {
-    const raw = JSON.parse(localStorage.getItem(GITHUB_CONFIG_KEY) || "null") as Partial<GithubConfig> | null;
+    const raw = JSON.parse(
+      sessionStorage.getItem(GITHUB_CONFIG_KEY + ":" + userId) || "null",
+    ) as Partial<GithubConfig> | null;
     if (!raw?.owner || !raw.repo || !raw.token) return null;
     return {
+      revision: raw.revision,
+      auto: raw.auto === true,
+      savedAt: raw.savedAt,
+      pending: raw.pending === true,
       owner: raw.owner.trim(),
       repo: raw.repo.trim(),
       branch: (raw.branch || "main").trim() || "main",
@@ -51,20 +62,24 @@ export function loadGithubConfig(): GithubConfig | null {
   }
 }
 
-export function saveGithubConfig(config: GithubConfig) {
+export function saveGithubConfig(userId: string, config: GithubConfig) {
   const next: GithubConfig = {
+    revision: config.revision,
+    auto: config.auto === true,
+    savedAt: config.savedAt,
+    pending: config.pending === true,
     owner: config.owner.trim(),
     repo: config.repo.trim(),
     branch: (config.branch || "main").trim() || "main",
     token: config.token.trim(),
     path: (config.path || GITHUB_DATA_PATH).replace(/^\/+/, ""),
   };
-  localStorage.setItem(GITHUB_CONFIG_KEY, JSON.stringify(next));
+  sessionStorage.setItem(GITHUB_CONFIG_KEY + ":" + userId, JSON.stringify(next));
   return next;
 }
 
-export function clearGithubConfig() {
-  localStorage.removeItem(GITHUB_CONFIG_KEY);
+export function clearGithubConfig(userId: string) {
+  sessionStorage.removeItem(GITHUB_CONFIG_KEY + ":" + userId);
 }
 
 export function encodeGitContent(text: string): string {
@@ -132,8 +147,12 @@ function errorMessage(status: number, body: string) {
 export async function testGithubConnection(config: GithubConfig) {
   const res = await gh(config, `${API}/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}`);
   if (!res.ok) throw new Error(errorMessage(res.status, await res.text()));
-  const repo = (await res.json()) as { full_name?: string; default_branch?: string };
-  return { fullName: repo.full_name || `${config.owner}/${config.repo}`, defaultBranch: repo.default_branch || "main" };
+  const repo = (await res.json()) as { full_name?: string; private?: boolean; default_branch?: string };
+  return {
+    fullName: repo.full_name || `${config.owner}/${config.repo}`,
+    private: repo.private === true,
+    defaultBranch: repo.default_branch || "main",
+  };
 }
 
 export async function readGithubData(config: GithubConfig): Promise<GithubFile> {
@@ -146,7 +165,10 @@ export async function readGithubData(config: GithubConfig): Promise<GithubFile> 
     throw new Error("GitHub did not return file content. The path must be a file, not a folder.");
   }
   const text = decodeGitContent(body.content);
-  return { sha: body.sha ?? null, envelope: parseEnvelope(JSON.parse(text)) };
+  const raw = JSON.parse(text);
+  if (!body.sha || raw?.format !== "mindmesh-github" || raw.version !== 1 || !("backup" in raw))
+    throw new Error("Unknown remote file. Choose a different destination.");
+  return { sha: body.sha, envelope: parseEnvelope(raw) };
 }
 
 export async function writeGithubData(
@@ -154,35 +176,27 @@ export async function writeGithubData(
   envelope: GithubEnvelope,
   sha: string | null,
 ): Promise<{ sha: string }> {
-  const payload = JSON.stringify({ ...envelope, format: "mindmesh-github", version: 1, updatedAt: new Date().toISOString() }, null, 2);
-  if (payload.length > 900_000) {
+  const payload = JSON.stringify(
+    { ...envelope, format: "mindmesh-github", version: 1, updatedAt: new Date().toISOString() },
+    null,
+    2,
+  );
+  if (new TextEncoder().encode(payload).length > 900_000) {
     throw new Error("This mind is too large for one GitHub file. Export audio separately or shorten recordings.");
   }
-  let currentSha = sha;
-  let lastError = "Could not save to GitHub.";
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const body: Record<string, string> = {
-      message: "mindmesh: save app data",
-      content: encodeGitContent(payload),
-      branch: config.branch,
-    };
-    if (currentSha) body.sha = currentSha;
-    const res = await gh(config, contentsUrl(config), { method: "PUT", body: JSON.stringify(body) });
-    if (res.ok) {
-      const saved = (await res.json()) as { content?: { sha?: string } };
-      const next = saved.content?.sha;
-      if (!next) throw new Error("GitHub saved the file but did not return a SHA.");
-      return { sha: next };
-    }
-    const text = await res.text();
-    lastError = errorMessage(res.status, text);
-    const missingSha = /sha/i.test(lastError);
-    if (res.status === 409 || res.status === 422 || missingSha) {
-      const latest = await readGithubData(config);
-      currentSha = latest.sha;
-      continue;
-    }
-    throw new Error(lastError);
+  const body: Record<string, string> = {
+    message: "mindmesh: save app data",
+    content: encodeGitContent(payload),
+    branch: config.branch,
+  };
+  if (sha) body.sha = sha;
+  const res = await gh(config, contentsUrl(config), { method: "PUT", body: JSON.stringify(body) });
+  if (res.ok) {
+    const saved = (await res.json()) as { content?: { sha?: string } };
+    const next = saved.content?.sha;
+    if (!next) throw new Error("GitHub saved the file but did not return a SHA.");
+    return { sha: next };
   }
-  throw new Error(lastError);
+  if (res.status === 409 || res.status === 422) throw new Error("Upload paused. Check the remote revision and branch.");
+  throw new Error(errorMessage(res.status, await res.text()));
 }

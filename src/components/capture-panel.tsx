@@ -152,6 +152,7 @@ export function CapturePanel({
   const hasContent = () =>
     Boolean(title.trim() || body.trim() || transcript.trim() || mediaUrl || sourceUrl.trim());
 
+  const lastAttempt = useRef<{payload:string;requestId:string} | null>(null);
   const save = useMutation({
     mutationFn: createMemory,
     onSuccess: async (res) => {
@@ -159,6 +160,7 @@ export function CapturePanel({
         toast.error(res.error);
         return;
       }
+      lastAttempt.current=null;
       toast.success("Captured into the mesh");
       playMemorySavedSfx();
       skipDraft.current = true;
@@ -484,7 +486,10 @@ export function CapturePanel({
       toast.error("Add a thought, recording, link, or file first.");
       return;
     }
-    save.mutate({ data: payloadFromForm() });
+    const data=payloadFromForm();
+    const payload=JSON.stringify(data);
+    if(lastAttempt.current?.payload!==payload) lastAttempt.current={payload,requestId:crypto.randomUUID()};
+    save.mutate({data:{...data,requestId:lastAttempt.current.requestId}});
   }
 
   async function saveAll() {

@@ -153,7 +153,7 @@ export const loadMindFromDrive = createServerFn({ method: "POST" })
       };
     }
     if (!located.id) return { ok: false as const, error: "No MindMesh.json file is in Google Drive yet." };
-    const read = await driveTool("google_drive_read_file", { file_id: located.id, max_chars: 500000 });
+    const read = await driveTool("google_drive_read_file", { file_id: located.id, max_chars: 900000 });
     if (!read.ok) {
       return {
         ok: false as const,

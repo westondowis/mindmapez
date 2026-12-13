@@ -198,6 +198,8 @@ for (const rls of [true, false]) {
       assert.equal(claimed[0]!.domain, "www.facebook.com");
       assert.deepEqual(await claimBrowserActions(deps, who), [], "claimed once");
       assert.equal(await completeBrowserAction(deps, who, { id: claimed[0]!.id, ok: true, result: { typed: true } }), true);
+      assert.equal(await completeBrowserAction(deps, who, {id:claimed[0]!.id,ok:true}),true,"retry after a dropped acknowledgement");
+      assert.equal(await completeBrowserAction(deps, who, {id:claimed[0]!.id,ok:false}),false,"cannot reverse the outcome");
       const st = await getActionStatus(deps, who, ok.data.action_id);
       assert.equal(st.ok && st.data.status, "executed");
       const audit = await listAudit(db.sql, user, { connectorId: who.connectorId });

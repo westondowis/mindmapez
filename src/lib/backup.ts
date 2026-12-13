@@ -91,7 +91,16 @@ export type BackupAssistantMessage = {
   createdAt: string;
 };
 
+export type BackupTag = {
+  name: string;
+  tier: "primary" | "secondary";
+  manual: boolean;
+  target: "sector" | "branch" | "memory" | null;
+  ref: string | null;
+};
+
 export type MindBackup = {
+  tagLinks?: BackupTag[];
   format: typeof BACKUP_FORMAT;
   version: number;
   exportedAt: string;
@@ -146,6 +155,7 @@ function asNullableNumber(v: unknown): number | null {
 }
 
 function asIso(v: unknown): string {
+  if(v instanceof Date) return v.toISOString();
   const s = asString(v);
   const d = Date.parse(s);
   return Number.isFinite(d) ? new Date(d).toISOString() : new Date().toISOString();
@@ -215,8 +225,13 @@ export function parseMindBackup(raw: unknown): { ok: true; backup: MindBackup } 
     return { ok: false, error: "This is not a MindMesh backup file." };
   }
   const version = asNumber(o.version, 0);
-  if (version < 1 || version > BACKUP_VERSION) {
+  if (!Number.isInteger(version) || version < 1 || version > BACKUP_VERSION) {
     return { ok: false, error: "This backup is from a newer MindMesh and cannot be restored here yet." };
+  }
+  if (!Array.isArray(o.concepts) || !Array.isArray(o.memories) ||
+      ["tagLinks","memoryConcepts","memory_concepts","datasets","connections","assistantMessages","assistant_messages"]
+        .some(key => key in o && !Array.isArray(o[key]))) {
+    return {ok:false, error:"Missing or invalid backup collections."};
   }
   const conceptsRaw = Array.isArray(o.concepts) ? o.concepts : [];
   const memoriesRaw = Array.isArray(o.memories) ? o.memories : [];
@@ -259,8 +274,8 @@ export function parseMindBackup(raw: unknown): { ok: true; backup: MindBackup } 
     if (!id) continue;
     memories.push({
       id,
-      title: title.slice(0, 160),
-      body: asString(m.body).slice(0, 200_000),
+      title,
+      body: asString(m.body),
       memoryType: asString(m.memoryType ?? m.memory_type, "text").slice(0, 32),
       emotion: asNullableString(m.emotion),
       importance: Math.min(5, Math.max(1, Math.round(asNumber(m.importance, 3)))),
@@ -288,6 +303,31 @@ export function parseMindBackup(raw: unknown): { ok: true; backup: MindBackup } 
   const conceptIds = new Set(concepts.map((c) => c.id));
   const memoryIds = new Set(memories.map((m) => m.id));
 
+  if (conceptIds.size !== conceptsRaw.length || memoryIds.size !== memoriesRaw.length)
+    return {ok:false,error:"Invalid or duplicate memory or branch ID."};
+  const parents = new Map(concepts.map(c => [c.id,c.parentId]));
+  const checked = new Set<string>();
+  for (const c of concepts) {
+    const chain = new Set<string>();
+    let id: string | null = c.id;
+    while (id && !checked.has(id)) {
+      if (!parents.has(id) || chain.has(id)) return {ok:false,error:"Missing parent or circular branch."};
+      chain.add(id);
+      id = parents.get(id) ?? null;
+    }
+    for (const key of chain) checked.add(key);
+  }
+  const tagLinks: BackupTag[] = [];
+  for (const row of Array.isArray(o.tagLinks) ? o.tagLinks : []) {
+    if (!row || typeof row.name !== "string" || !row.name.trim() ||
+        !["primary","secondary"].includes(row.tier) || typeof row.manual !== "boolean" ||
+        !(row.target === null && row.ref === null ||
+          row.target === "branch" && conceptIds.has(row.ref) ||
+          row.target === "memory" && memoryIds.has(row.ref) ||
+          row.target === "sector" && typeof row.ref === "string" && row.ref))
+      return {ok:false,error:"Invalid tag relationship."};
+    tagLinks.push({name:row.name,tier:row.tier,manual:row.manual,target:row.target,ref:row.ref});
+  }
   const linksRaw = Array.isArray(o.memoryConcepts) ? o.memoryConcepts : Array.isArray(o.memory_concepts) ? o.memory_concepts : [];
   const memoryConcepts: BackupLink[] = [];
   for (const row of linksRaw) {
@@ -333,11 +373,16 @@ export function parseMindBackup(raw: unknown): { ok: true; backup: MindBackup } 
     assistantMessages.push({
       id: asString(m.id).trim() || `msg-${assistantMessages.length}`,
       role: asString(m.role, "assistant").slice(0, 16),
-      content: content.slice(0, 20_000),
+      content,
       createdAt: asIso(m.createdAt ?? m.created_at),
     });
   }
 
+  const exists = (type:string,id:string) => type === "concept" ? conceptIds.has(id) : type === "memory" && memoryIds.has(id);
+  if (linksRaw.length !== memoryConcepts.length || connRaw.length !== connections.length ||
+      connections.some(c => !exists(c.sourceType,c.sourceId) || !exists(c.targetType,c.targetId)) ||
+      msgRaw.length !== assistantMessages.length)
+    return {ok:false,error:"Invalid connection, message or missing link target."};
   const datasetsRaw = Array.isArray(o.datasets) ? o.datasets : [];
   if (datasetsRaw.length > 2000) return { ok: false, error: "Too many datasets in this backup." };
   const datasets: BackupDataset[] = [];
@@ -348,6 +393,7 @@ export function parseMindBackup(raw: unknown): { ok: true; backup: MindBackup } 
     const memoryId = asString(d.memoryId);
     const schema = asObject(d.schema);
     if (!memoryIds.has(memoryId) || seenDatasetMemory.has(memoryId) || !schema || !Array.isArray(d.rows)) continue;
+    if (d.rows.length > 100_000 || d.rows.some(row => !asObject(row))) return {ok:false,error:"Invalid or oversized dataset."};
     seenDatasetMemory.add(memoryId);
     datasets.push({
       memoryId,
@@ -355,16 +401,18 @@ export function parseMindBackup(raw: unknown): { ok: true; backup: MindBackup } 
       sourceFilename: asString(d.sourceFilename, "dataset").slice(0, 255),
       sourceFormat: asString(d.sourceFormat, "csv").slice(0, 8),
       schema,
-      rows: (d.rows as unknown[]).slice(0, 100_000).map((r) => {
+      rows: (d.rows as unknown[]).map((r) => {
         const x = r && typeof r === "object" ? (r as Record<string, unknown>) : {};
         return { canonical: asObject(x.canonical ?? x.c) ?? {}, custom: asObject(x.custom ?? x.x) ?? {} };
       }),
     });
   }
 
+  if (datasets.length !== datasetsRaw.length) return {ok:false,error:"Invalid, duplicate or unlinked dataset."};
   return {
     ok: true,
     backup: {
+      tagLinks,
       format: BACKUP_FORMAT,
       version: BACKUP_VERSION,
       exportedAt: asIso(o.exportedAt),

@@ -15,16 +15,16 @@
     <header>
       <div>
         <h1>MindMesh</h1>
-        <p class="muted status" id="status"></p>
+        <p role="status" class="muted status" id="status"></p>
       </div>
-      <button type="button" id="open-settings">GitHub</button>
+      <div class="row"><button id="download">Download</button><button id="sync">Sync</button><button type="button" id="open-settings">GitHub</button></div>
     </header>
     <main id="app"></main>
     <footer class="muted">Notes save in this browser, then to <code>data/app_data.json</code> when a token is set.</footer>
     <dialog id="settings">
       <form method="dialog">
         <h2 style="font-family:Fraunces,serif;margin:0">GitHub storage</h2>
-        <p class="muted">Fine-grained token, Contents read and write, one repository. Stored only in this browser.</p>
+        <p class="muted">Fine-grained token, Contents read and write, one repository. The token lasts for this tab session. Disconnect for device-only notes. Reconnect to resume pending uploads.</p>
         <label>Owner<input id="owner" name="owner" autocomplete="off" required /></label>
         <label>Repository<input id="repo" name="repo" autocomplete="off" required /></label>
         <label>Branch<input id="branch" name="branch" value="main" autocomplete="off" /></label>

@@ -18,8 +18,9 @@ import {
   type BackupSummary,
   type MindBackup,
 } from "@/lib/backup";
-import { importMind } from "@/lib/server/backup";
-import { getGraph } from "@/lib/server/memories";
+import { GithubSyncCard } from "@/components/github-sync-card";
+import { restorePoints, undoRestore, importMind } from "@/lib/server/backup";
+import { exportMind } from "@/lib/server/backup";
 import { getDashboard, resetSampleMind, setPlan } from "@/lib/server/dashboard";
 import { getAccountDraft } from "@/lib/server/persist";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
@@ -63,15 +64,7 @@ function SettingsPage() {
   async function exportJson() {
     setExporting(true);
     try {
-      const graph = await getGraph();
-      const payload = {
-        format: "mindmesh-export",
-        exportedAt: new Date().toISOString(),
-        sectors: graph.sectors ?? [],
-        concepts: graph.concepts ?? [],
-        memories: graph.memories ?? [],
-        connections: graph.connections ?? [],
-      };
+      const payload = await exportMind();
       const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -83,8 +76,8 @@ function SettingsPage() {
       a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1500);
       toast.success(`Exported ${payload.concepts.length} branches and ${payload.memories.length} memories.`);
-    } catch {
-      toast.error("Could not export your mind. Try again.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Could not export your mind. Try again.");
     } finally {
       setExporting(false);
     }
@@ -105,6 +98,12 @@ function SettingsPage() {
       );
     },
     onError: () => toast.error("Could not restore that backup."),
+  });
+  const points = useQuery({queryKey:["restore-points",user?.id],queryFn:()=>restorePoints(),enabled:!!user});
+  const recover = useMutation({
+    mutationFn:(id:string)=>undoRestore({data:id}),
+    onSuccess:async r=>{if(!r.ok) { toast.error(r.error);return; } await qc.invalidateQueries(); toast.success("Restored previous version");},
+    onError:()=>toast.error("Could not recover that version.")
   });
   const d = q.data;
 
@@ -160,8 +159,14 @@ function SettingsPage() {
         </section>
         <ApiKeysCard />
         <DriveBackupCard />
+        {user && <GithubSyncCard key={user.id} userId={user.id} />}
         <section className="mt-4 rounded-xl border border-highlight/40 bg-card p-5">
           <h2 className="font-display text-xl">Backup & restore</h2>
+          <p className="mt-2 text-sm text-muted-foreground">Your account keeps the last three snapshots taken before a restore or sample reset.</p>
+          {points.data?.map(point=><Button key={point.id} className="mt-2" variant="outline" disabled={recover.isPending || imp.isPending}
+            onClick={()=>{if(confirm("Replace current memories with this version?")) recover.mutate(point.id);}}>
+            Recover {new Date(point.saved).toLocaleString()}
+          </Button>)}
           <p className="mt-2 text-sm text-muted-foreground">
             Download a JSON snapshot of your whole mind — branches, nested maps, recordings,
             transcripts, tags, and the eight main brain labels. After a reset or a new account,
@@ -283,7 +288,7 @@ function SettingsPage() {
             Restore the starter network of golf, real estate, family, and mindset memories. This replaces your
             current mesh for this account.
           </p>
-          <Button className="mt-4" variant="outline" onClick={() => reset.mutate()}>
+          <Button className="mt-4" variant="outline" disabled={reset.isPending} onClick={() => { if (confirm("Replace your current mind with sample data? A recovery copy will be saved.")) reset.mutate(); }}>
             Reset sample mind
           </Button>
         </section>

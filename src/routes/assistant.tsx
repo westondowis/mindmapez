@@ -98,6 +98,10 @@ function AssistantPage() {
                   }`}
                 >
                   {m.content}
+                  {ask.data?.ok && ask.data.id===m.id && ask.data.sources.length>0 && <details className="mt-2 text-xs">
+                    <summary>Memories consulted</summary>
+                    {ask.data.sources.map(source=><a key={source.id} className="block underline py-1" href={"/memory/"+encodeURIComponent(source.id)}>{source.title}</a>)}
+                  </details>}
                 </div>
               ))
             )}

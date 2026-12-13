@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
-import { getSql } from "@/lib/db";
+import { saveRestorePoint } from "./backup";
+import { getSql, withTransaction } from "@/lib/db";
 import type { DashboardStats } from "@/lib/types";
 import { parseSuggestionReason, sharedConceptNames, suggestionReasonLine } from "@/lib/suggestion-reason";
 import { mapMemorySummary, memorySummaryColumns, type MemoryRow } from "./map";
@@ -138,7 +139,9 @@ export const setPlan = createServerFn({ method: "POST" })
 export const resetSampleMind = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context }) => {
-    const sql = await getSql();
-    await resetMind(sql, context.userId);
+    await withTransaction(async sql=>{
+      await saveRestorePoint(sql,context);
+      await resetMind(sql, context.userId);
+    });
     return { ok: true as const };
   });

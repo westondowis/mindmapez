@@ -409,7 +409,8 @@ export async function restoreDatasetCore(sql: Sql, userId: string, input: Restor
   const owned = await sql<{ id: string }>`select id from memories where id = ${input.memoryId} and user_id = ${userId}`;
   if (!owned.length) throw new DatasetError("Memory not found");
   const schema = validateSchema(input.schema, input.archetype);
-  const rows = input.rows.slice(0, DATASET_LIMITS.maxRows);
+  if (input.rows.length > DATASET_LIMITS.maxRows) throw new DatasetError("Too many rows to restore");
+  const rows = input.rows;
   const datasetId = newId();
   await sql`
     insert into digested_datasets (id, user_id, memory_id, archetype, status, source_filename, source_format, expected_rows, schema_json)

@@ -17,10 +17,10 @@ export const listAssistant = createServerFn({ method: "GET" })
     const rows = await sql<{ id: string; role: string; content: string; created_at: string }>`
       select id, role, content, created_at from assistant_messages
       where user_id = ${context.userId}
-      order by created_at asc
+      order by created_at desc, id desc
       limit 40
     `;
-    return rows.map((r) => ({
+    return rows.reverse().map((r) => ({
       id: r.id,
       role: r.role as "user" | "assistant",
       content: r.content,
@@ -65,7 +65,10 @@ export const askAssistant = createServerFn({ method: "POST" })
               or body ilike any(${patterns}::text[])
               or coalesce(ai_summary, '') ilike any(${patterns}::text[])
               or tags_json ilike any(${patterns}::text[]))
-          order by created_at desc
+          order by (lower(title) = lower(${prompt})) desc,
+                   (title ilike any(${patterns}::text[])) desc,
+                   (coalesce(ai_summary,'') ilike any(${patterns}::text[])) desc,
+                   created_at desc
           limit 60
         `
       : await sql<Row>`
@@ -76,13 +79,14 @@ export const askAssistant = createServerFn({ method: "POST" })
     const ranked = memories
       .map((m) => ({
         m,
+        exact: m.title.toLowerCase()===prompt.toLowerCase(),
         score: scoreText(
           prompt,
           [m.title, m.body, m.ai_summary ?? "", m.tags_json, m.emotion ?? ""],
           [4, 2, 3, 2, 1],
         ),
       }))
-      .sort((a, b) => b.score - a.score)
+      .sort((a, b) => Number(b.exact)-Number(a.exact) || b.score - a.score)
       .slice(0, 10)
       .map((r) => r.m);
 
@@ -153,7 +157,7 @@ export const askAssistant = createServerFn({ method: "POST" })
       values (${id}, ${context.userId}, 'assistant', ${text})
     `;
     void noteAssistantTurn(context.userId);
-    return { ok: true as const, id, content: text };
+    return { ok: true as const, id, content: text, sources:ranked.map(m=>({id:m.id,title:m.title})) };
   });
 
 export const voiceIngest = createServerFn({ method: "POST" })

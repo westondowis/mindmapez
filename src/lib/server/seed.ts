@@ -1,3 +1,4 @@
+import { syncMemoryTags } from "@/lib/tags-core";
 import { newId } from "@/lib/utils";
 import type { Sql } from "@/lib/db";
 import { assignSectorFromName } from "@/lib/brain";
@@ -102,6 +103,7 @@ async function insertSampleMind(sql: Sql, userId: string): Promise<void> {
         ${p.x}, ${p.y}, ${created}, ${created}
       )
     `;
+    await syncMemoryTags(sql,userId,id,m.tags);
     for (const ckey of m.concepts) {
       const cid = conceptIds.get(ckey);
       if (!cid) continue;
@@ -141,6 +143,6 @@ export async function resetMind(sql: Sql, userId: string): Promise<void> {
   await sql`delete from memory_concepts where user_id = ${userId}`;
   await sql`delete from memories where user_id = ${userId}`;
   await sql`delete from concepts where user_id = ${userId}`;
-  await sql`delete from user_settings where user_id = ${userId}`;
+  await sql`update user_settings set seeded=false where user_id = ${userId}`;
   await insertSampleMind(sql, userId);
 }

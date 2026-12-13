@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppShell } from "@/components/app-shell";
-import { MeshCanvas } from "@/components/mesh/mesh-canvas";
+import { lazy, Suspense } from "react";
+const MeshCanvas = lazy(()=>import("@/components/mesh/mesh-canvas").then(module=>({default:module.MeshCanvas})));
 import { MemorySheet } from "@/components/mesh/memory-sheet";
 import { Walkthrough } from "@/components/onboarding/walkthrough";
 import { RequireAuth } from "@/components/require-auth";
@@ -54,7 +55,7 @@ function MeshPage() {
             <p className="text-sm text-muted-foreground">Growing your network…</p>
           </div>
         ) : (
-          <MeshCanvas
+          <Suspense fallback={<p className="p-6 text-muted-foreground" role="status">Loading your map…</p>}><MeshCanvas
             searchTarget={focus && focusType ? { id: focus, type: focusType } : undefined}
             graph={q.data}
             onSelectMemory={setOpenId}
@@ -62,7 +63,7 @@ function MeshPage() {
             guide={touring}
             spotlightId={touring ? ((guidePick as BrainSectorId | null) ?? "frontal") : null}
             onGuidePick={(id: BrainSectorId) => setGuidePick(id)}
-          />
+          /></Suspense>
         )}
         {openId && !touring ? <MemorySheet memoryId={openId} onClose={() => setOpenId(null)} /> : null}
         {q.data && touring ? (

@@ -168,7 +168,6 @@ describe("backup v2", () => {
       ],
       datasets: [
         { memoryId: "c", archetype: "contacts_crm", sourceFilename: "l.csv", sourceFormat: "csv", schema: { columns: [] }, rows: [{ canonical: { name: "A" }, custom: {} }] },
-        { memoryId: "missing", archetype: "contacts_crm", sourceFilename: "x", sourceFormat: "csv", schema: {}, rows: [] },
       ],
     });
     assert.ok(r.ok);

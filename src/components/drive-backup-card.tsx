@@ -56,7 +56,7 @@ export function DriveBackupCard() {
         <Button type="button" disabled={busy} onClick={() => save.mutate()}>
           {save.isPending ? "Saving…" : "Save to Google Drive"}
         </Button>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => load.mutate()}>
+        <Button type="button" variant="outline" disabled={busy} onClick={() => { if(confirm("Replace the current mind with the Google Drive backup?")) load.mutate(); }}>
           {load.isPending ? "Loading…" : "Load from Google Drive"}
         </Button>
       </div>

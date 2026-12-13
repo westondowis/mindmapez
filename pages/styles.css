@@ -57,3 +57,12 @@ textarea { min-height: 5.5rem; }
 .memory { white-space: pre-wrap; line-height: 1.45; }
 .status { min-height: 1.2rem; }
 footer { padding: 1.5rem 0 2rem; }
+
+header, header .row { flex-wrap: wrap; gap: .5rem; }
+header > div, .memory, .branch, .sector { min-width: 0; overflow-wrap: anywhere; }
+.memory p { white-space: pre-wrap; }
+@media (max-width: 480px) {
+  header .row { width: 100%; display: flex; }
+  header .row button { flex: 1; padding: .6rem .45rem; min-height: 44px; }
+  input, textarea { font-size: 16px; }
+}

@@ -1,5 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
+import { clearGithubConfig } from "@/lib/github-store";
 import { flushAccount } from "@/lib/account-persist";
 import { authEnabled, signOut } from "@/lib/auth/client";
 import { hasGateSessionMarker } from "@/lib/auth/gate-session-marker";
@@ -34,7 +35,7 @@ export function AccountSignOut() {
               (c.title.trim() || c.body.trim() || c.transcript.trim() || c.mediaUrl || c.sourceUrl.trim())
             ) {
               const text = c.body.trim() || c.transcript.trim();
-              await createMemory({
+              const saved = await createMemory({
                 data: {
                   title: c.title.trim() || undefined,
                   body: text || c.title || c.mediaName || c.sourceUrl || "Captured memory",
@@ -50,9 +51,11 @@ export function AccountSignOut() {
                   sourceKind: c.sourceKind ?? null,
                 },
               });
-              await clearAccountDraft();
+              if (saved.ok) await clearAccountDraft();
+              else toast.warning("Capture kept as a draft. "+saved.error);
             }
             toast.success("Mesh and transcripts saved to your account");
+            clearGithubConfig(user.id);
             await signOut("/login");
           } catch {
             setBusy(false);

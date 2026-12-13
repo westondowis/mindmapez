@@ -7,8 +7,9 @@ export function emptyEnvelope() {
 }
 
 export function loadConfig() {
+  localStorage.removeItem(CONFIG_KEY);
   try {
-    const raw = JSON.parse(localStorage.getItem(CONFIG_KEY) || "null");
+    const raw = JSON.parse(sessionStorage.getItem(CONFIG_KEY) || "null");
     if (!raw?.owner || !raw.repo || !raw.token) return null;
     return {
       owner: String(raw.owner).trim(),
@@ -30,12 +31,12 @@ export function saveConfig(config) {
     token: config.token.trim(),
     path: DATA_PATH,
   };
-  localStorage.setItem(CONFIG_KEY, JSON.stringify(next));
+  sessionStorage.setItem(CONFIG_KEY, JSON.stringify(next));
   return next;
 }
 
 export function clearConfig() {
-  localStorage.removeItem(CONFIG_KEY);
+  sessionStorage.removeItem(CONFIG_KEY);
 }
 
 export function encodeGitContent(text) {
@@ -55,10 +56,7 @@ export function decodeGitContent(b64) {
 }
 
 function contentsUrl(config) {
-  const path = config.path
-    .split("/")
-    .map(encodeURIComponent)
-    .join("/");
+  const path = config.path.split("/").map(encodeURIComponent).join("/");
   return `https://api.github.com/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/contents/${path}`;
 }
 
@@ -86,10 +84,13 @@ function errorMessage(status, body) {
 }
 
 export async function testConnection(config) {
-  const res = await gh(config, `https://api.github.com/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}`);
+  const res = await gh(
+    config,
+    `https://api.github.com/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}`,
+  );
   if (!res.ok) throw new Error(errorMessage(res.status, await res.text()));
   const repo = await res.json();
-  return { fullName: repo.full_name, defaultBranch: repo.default_branch || "main" };
+  return { fullName: repo.full_name, private: repo.private === true, defaultBranch: repo.default_branch || "main" };
 }
 
 export async function readData(config) {
@@ -99,8 +100,17 @@ export async function readData(config) {
   const body = await res.json();
   const text = decodeGitContent(body.content || "");
   const envelope = JSON.parse(text);
-  if (envelope?.format !== "mindmesh-github") return { sha: body.sha || null, envelope: emptyEnvelope() };
-  return { sha: body.sha || null, envelope };
+  if (envelope?.format !== "mindmesh-github") throw new Error("Unrecognized GitHub file.");
+  if (
+    !body.sha ||
+    envelope.version !== 1 ||
+    (envelope.backup !== null &&
+      (envelope.backup?.format !== "mindmesh-backup" ||
+        ![1, 2].includes(envelope.backup.version) ||
+        !["memories", "concepts", "memoryConcepts"].every((k) => Array.isArray(envelope.backup[k]))))
+  )
+    throw new Error("Invalid or unsupported remote backup.");
+  return { sha: body.sha, envelope };
 }
 
 export async function writeData(config, envelope, sha) {
@@ -109,29 +119,19 @@ export async function writeData(config, envelope, sha) {
     null,
     2,
   );
-  if (payload.length > 900000) throw new Error("Mind is too large for one GitHub file.");
-  let currentSha = sha;
-  let lastError = "Could not save to GitHub.";
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const body = {
-      message: "mindmesh: save app data",
-      content: encodeGitContent(payload),
-      branch: config.branch,
-    };
-    if (currentSha) body.sha = currentSha;
-    const res = await gh(config, contentsUrl(config), { method: "PUT", body: JSON.stringify(body) });
-    if (res.ok) {
-      const saved = await res.json();
-      return { sha: saved.content?.sha };
-    }
-    const text = await res.text();
-    lastError = errorMessage(res.status, text);
-    if (res.status === 409 || res.status === 422 || /sha/i.test(lastError)) {
-      const latest = await readData(config);
-      currentSha = latest.sha;
-      continue;
-    }
-    throw new Error(lastError);
+  if (new TextEncoder().encode(payload).length > 900000) throw new Error("Mind is too large for one GitHub file.");
+  const body = {
+    message: "mindmesh: save app data",
+    content: encodeGitContent(payload),
+    branch: config.branch,
+  };
+  if (sha) body.sha = sha;
+  const res = await gh(config, contentsUrl(config), { method: "PUT", body: JSON.stringify(body) });
+  if (res.ok) {
+    const saved = await res.json();
+    if (!saved.content?.sha) throw new Error("Missing saved revision.");
+    return { sha: saved.content.sha };
   }
-  throw new Error(lastError);
+  if (res.status === 409 || res.status === 422) throw new Error("Upload paused. Check the remote revision and branch.");
+  throw new Error(errorMessage(res.status, await res.text()));
 }

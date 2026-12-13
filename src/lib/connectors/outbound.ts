@@ -392,7 +392,8 @@ export async function completeBrowserAction(
   who: ConnectorPrincipal,
   input: { id: string; ok: boolean; result?: unknown; error?: string },
 ) {
-  const result = JSON.stringify(input.result ?? null).slice(0, MAX_RESULT);
+  const raw = JSON.stringify(input.result ?? null);
+  const result = raw.length > MAX_RESULT ? JSON.stringify({truncated:true,preview:raw.slice(0,Math.floor(MAX_RESULT/3))}) : raw;
   const rows = await deps.sql<{ grant_id: string | null }>`
     update pending_actions
        set status = ${input.ok ? "executed" : "failed"}, executed_at = now(),
@@ -400,7 +401,11 @@ export async function completeBrowserAction(
      where id = ${input.id} and user_id = ${who.userId} and connector_id = ${who.connectorId} and status = 'claimed'
     returning grant_id
   `;
-  if (!rows[0]) return false;
+  if (!rows[0]) {
+    const previous=await deps.sql`select id from pending_actions where id=${input.id} and user_id=${who.userId}
+      and connector_id=${who.connectorId} and status=${input.ok?"executed":"failed"}`;
+    return previous.length>0;
+  }
   await hubAudit(deps.sql, who.userId, who.connectorId, "execute", input.ok ? "allowed" : "error",
     { action_id: input.id, kind: "browser" }, rows[0].grant_id);
   return true;

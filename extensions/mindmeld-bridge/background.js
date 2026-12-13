@@ -79,25 +79,45 @@ async function record(status, badge, color) {
 
 // Every cycle records { lastPollAt, lastError, lastCount } for the popup and sets the toolbar badge:
 // "!" on an auth/network error, the number of actions run when there were any, otherwise blank.
-async function poll() {
+let polling;
+function poll() {
+  if (!polling) polling = pollOnce().finally(()=>{ polling = null; });
+  return polling;
+}
+
+async function pollOnce() {
   const lastPollAt = Date.now();
   const cfg = await settings();
   if (!cfg) return record({ lastPollAt, lastError: "Not set up: add the MindMeld URL and token.", lastCount: 0 }, "!", "#b45309");
   let lastCount = 0;
   let lastError = null;
   try {
+    // Keep undelivered outcomes separate for each connector, including after a service worker restart.
+    const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([cfg.server,cfg.token])));
+    const key = "outcomes." + Array.from(new Uint8Array(digest)).join("-");
+    const queue = (await chrome.storage.local.get(key))[key] || [];
+    const deliver = async () => {
+      while (queue.length) {
+        await api(cfg,"POST",queue[0]);
+        queue.shift();
+        await chrome.storage.local.set({[key]:queue});
+      }
+    };
+    await deliver();
     const { actions } = await api(cfg, "GET");
     for (const a of actions ?? []) {
       lastCount += 1;
+      let outcome;
       try {
-        const result = await run(cfg, a);
-        await api(cfg, "POST", { id: a.id, ok: true, result });
+        outcome = { id:a.id,ok:true,result:await run(cfg,a) };
       } catch (err) {
-        const message = String(err?.message ?? err).slice(0, 200);
-        lastError = message;
-        await api(cfg, "POST", { id: a.id, ok: false, error: message });
+        lastError = String(err?.message ?? err).slice(0,200);
+        outcome = { id:a.id,ok:false,error:lastError };
       }
+      queue.push(outcome);
+      await chrome.storage.local.set({[key]:queue});
     }
+    await deliver();
   } catch (err) {
     const m = String(err?.message ?? err);
     lastError = /bridge 40[13]/.test(m) ? "Sign-in rejected: check the connector token." : `Cannot reach MindMeld (${m.slice(0, 120)})`;
