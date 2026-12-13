@@ -43,6 +43,7 @@ type SpeechRecognitionLike = {
   start: () => void;
   stop: () => void;
   abort?: () => void;
+  onstart: (() => void) | null;
   onresult: ((e: { results: SpeechResultList }) => void) | null;
   onerror: ((e?: { error?: string }) => void) | null;
   onend: (() => void) | null;
@@ -58,17 +59,35 @@ declare global {
 function browserRecognizer(opts: { continuous: boolean }, ev: RecognizerEvents): Recognizer | null {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return null;
-  const r = new SR();
+  let r: SpeechRecognitionLike;
+  try {
+    r = new SR();
+  } catch {
+    return null;
+  }
   r.lang = "en-US";
-  r.continuous = opts.continuous; // desktop streams; iOS runs single-utterance sessions
+  // Request a persistent browser session when available. WebKit may still end it early.
+  r.continuous = opts.continuous || !!ev.continuous?.();
   r.interimResults = true;
-  r.onresult = (e) =>
-    ev.onResult(
-      Array.from(e.results, (x) => ({ text: x[0]?.transcript ?? "", final: !!x.isFinal })),
-    );
+  let offset = 0;
+  let count = 0;
+  r.onstart = () => ev.onReady?.();
+  r.onresult = (e) => {
+    count = e.results.length;
+    const results = Array.from(e.results, (x) => ({
+      text: x[0]?.transcript ?? "",
+      final: !!x.isFinal,
+    }));
+    const heard = results.slice(offset);
+    if (heard.length) ev.onResult(heard);
+  };
   r.onend = () => ev.onEnd();
   r.onerror = (e) => ev.onError(e?.error);
   return {
+    waitsForReady: true,
+    nextTurn: () => {
+      offset = count;
+    },
     start: () => r.start(),
     stop: () => {
       try {
@@ -78,7 +97,7 @@ function browserRecognizer(opts: { continuous: boolean }, ev: RecognizerEvents):
       }
     },
     abort: () => {
-      r.onresult = r.onend = r.onerror = null; // a disposed instance can never call back
+      r.onstart = r.onresult = r.onend = r.onerror = null; // a disposed instance can never call back
       try {
         r.abort?.();
       } catch {
@@ -119,11 +138,13 @@ export function VoicePanel({
 }) {
   const qc = useQueryClient();
   const [engine, setEngine] = useState<"realtime" | "fallback">("fallback");
-  const capabilities = useQuery({
+  const capabilityQuery = useQuery({
     queryKey: ["voice-capabilities"],
     queryFn: () => voiceCapabilities(),
     staleTime: 60000,
-  }).data;
+    retry: 1,
+  });
+  const capabilities = capabilityQuery.data;
   const pin = useQuery({
     queryKey: ["voice-pin", branch],
     enabled: !!branch && !!capabilities?.realtime,
@@ -215,6 +236,8 @@ export function VoicePanel({
   const mic = useMemo(() => new VoiceMic(() => interrupt.current()), []);
   const recorderMode = useRef(false);
   const iosSingle = useMemo(() => isIOSWebKit(), []);
+  const mobile =
+    iosSingle || (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent));
 
   const turns = useMemo(
     () =>
@@ -243,7 +266,10 @@ export function VoicePanel({
             const { capabilities: config, sector, branch, voice } = live.current;
             const browser = window.SpeechRecognition || window.webkitSpeechRecognition;
             recorderMode.current =
-              !!config?.recorder && (iosSingle || !browser) && typeof MediaRecorder !== "undefined";
+              !!config?.recorder &&
+              (mobile || !browser || !!config.realtime) &&
+              typeof MediaRecorder !== "undefined" &&
+              !!navigator.mediaDevices?.getUserMedia;
             if (
               !config?.realtime ||
               typeof RTCPeerConnection === "undefined" ||
@@ -293,12 +319,17 @@ export function VoicePanel({
               audio.load();
             }
           },
-          createRecognizer: (o, ev) =>
-            recorderMode.current
-              ? recorderRecognizer(mic, ev, (dataUrl) =>
-                  transcribeSpeech({ data: { dataUrl } }).then((r) => (r.ok ? r.text : null)),
-                )
-              : browserRecognizer(o, ev),
+          createRecognizer: (o, ev) => {
+            if (recorderMode.current) {
+              return recorderRecognizer(mic, ev, (dataUrl, signal) =>
+                transcribeSpeech({ data: { dataUrl }, signal }).then((r) => (r.ok ? r.text : null)),
+              );
+            }
+            // WebKit dictation cannot share its input with a failed RTC connection.
+            if (mic.inUse) mic.release();
+            setAudioSession("play-and-record");
+            return browserRecognizer(o, ev);
+          },
           process: turns.process,
           cancelSpeech: () => {
             speakToken.current++;
@@ -306,7 +337,7 @@ export function VoicePanel({
             stopSpeech.current = () => {};
           },
           speak: (text, cb) => {
-            if (!recorderMode.current) setAudioSession("playback");
+            if (!recorderMode.current && !live.current.continuous) setAudioSession("playback");
             const finish = () => {
               if (live.current.open) setAudioSession("play-and-record");
               cb.onEnd();
@@ -367,7 +398,7 @@ export function VoicePanel({
           onSpeaking: (on) => live.current.onSpeaking(on),
         },
       ),
-    [turns, iosSingle, mic, qc],
+    [turns, iosSingle, mobile, mic, qc],
   );
   interrupt.current = () => session.suspend();
 
@@ -452,17 +483,17 @@ export function VoicePanel({
       setLine("");
       primeFromGesture();
     }
-    if (session.phase === "speaking") {
-      bargedIn.current = true;
-      session.bargeIn();
-    } else session.tap();
+    if (session.phase === "speaking") bargedIn.current = true;
+    session.tap();
   }
 
   function openVoice() {
     if (live.current.open) return;
     live.current.open = true;
     setOpen(true);
-    talk();
+    setLine("");
+    setReply("");
+    if (!mobile && !capabilityQuery.isPending) talk();
   }
 
   function closeVoice() {
@@ -476,6 +507,10 @@ export function VoicePanel({
   }
 
   const toggleContinuous = (on: boolean) => {
+    if (live.current.continuous === on) return;
+    hold.current = null;
+    // An unchecked box must immediately release hands-free capture. A new mode
+    // always starts from a fresh gesture, never a previous turn's callback.
     if (live.current.open && session.phase !== "idle") session.stop();
     live.current.continuous = on;
     setContinuous(on);
@@ -524,13 +559,20 @@ export function VoicePanel({
     );
   }
 
-  const busy = phase === "thinking" && engine === "fallback";
+  const busy =
+    capabilityQuery.isPending || (phase === "thinking" && engine === "fallback" && !continuous);
   return (
     <div className="pointer-events-auto absolute left-3 top-10 z-40 max-h-[90%] w-[min(calc(100%_-_1.5rem),18rem)] overflow-y-auto rounded-2xl border border-[#6a2ca8]/40 bg-black/80 p-3 text-white backdrop-blur-md">
       <div className="flex items-center justify-between">
         <p className="text-xs uppercase tracking-[0.14em] text-[#c9b6ff]">
           Voice ·{" "}
-          {phase === "connecting" ? "Connecting" : engine === "realtime" ? "Realtime" : "Standard"}
+          {phase === "connecting" || capabilityQuery.isPending
+            ? "Connecting"
+            : (phase === "idle" ? capabilities?.realtime : engine === "realtime")
+              ? "Realtime"
+              : recorderMode.current || (phase === "idle" && mobile && capabilities?.recorder)
+                ? "Recorder"
+                : "Browser"}
         </p>
         <button type="button" onClick={closeVoice} className="text-white/60" aria-label="Close">
           ✕
@@ -573,9 +615,10 @@ export function VoicePanel({
           {pin.data ? "Unpin branch" : "Pin branch"} for future voice sessions
         </button>
       )}
-      <label className="mt-2 flex items-center gap-2 text-[11px] text-white/80">
+      <label className="mt-1 flex min-h-11 items-center gap-2 text-xs text-white/90">
         <input
           type="checkbox"
+          className="size-5 accent-violet-500"
           checked={continuous}
           onChange={(e) => toggleContinuous(e.target.checked)}
         />
@@ -616,13 +659,15 @@ export function VoicePanel({
         className="mt-2 flex min-h-11 w-full touch-none select-none items-center justify-center gap-2 rounded-xl bg-[#6a2ca8] py-2 text-sm"
       >
         <Mic className="size-4" />{" "}
-        {!continuous && phase === "idle"
-          ? "Hold or tap to talk"
-          : !continuous && phase === "listening"
-            ? "Listening… Tap to send"
-            : continuous && iosSingle && phase === "idle"
-              ? "Tap to continue"
-              : LABEL[phase]}
+        {capabilityQuery.isPending
+          ? "Checking voice…"
+          : !continuous && phase === "idle"
+            ? "Hold or tap to talk"
+            : !continuous && phase === "listening"
+              ? "Listening… Tap to send"
+              : continuous && phase === "listening"
+                ? "Listening… Tap to stop"
+                : LABEL[phase]}
       </button>
       <p className="mt-1 hidden text-[10px] leading-tight text-white/45 sm:block">
         Alt+V to close · Alt+C toggles continuous
@@ -632,11 +677,15 @@ export function VoicePanel({
           ? "Microphone off. Tap to resume after the interruption."
           : phase === "connecting"
             ? "Wait for Listening before speaking."
-            : engine === "realtime" && !continuous
-              ? "AI voice · Tap during a reply to interrupt."
-              : engine === "realtime"
-                ? "AI voice · Speak over a reply to interrupt."
-                : "Standard voice · Tap during a reply to interrupt."}
+            : phase === "idle"
+              ? continuous
+                ? "Tap to talk. The mic stays on until you stop or leave the app."
+                : "Speak once, then release or tap to send."
+              : phase === "error"
+                ? "Microphone off."
+                : continuous
+                  ? "Pause for about two seconds to finish. Speak over a reply to interrupt."
+                  : "Tap during a reply to interrupt."}
       </p>
       {pending > 0 ? (
         <Link

@@ -12,10 +12,15 @@ export class VoiceMic {
   private stream?: MediaStream;
   private epoch = 0;
   private recovery?: ReturnType<typeof setTimeout>;
+  private muteTimer?: ReturnType<typeof setTimeout>;
   private interrupted: () => void;
 
   constructor(interrupted: () => void) {
     this.interrupted = interrupted;
+  }
+
+  get inUse() {
+    return !!this.pending;
   }
 
   open(): Promise<Mic> {
@@ -45,17 +50,28 @@ export class VoiceMic {
       const interrupt = () => {
         if (current()) this.interrupted();
       };
-      track.onended = track.onmute = interrupt;
+      // WebKit briefly mutes the same live track when the audio route changes.
+      track.onended = interrupt;
+      track.onunmute = () => clearTimeout(this.muteTimer);
+      const muted = () => {
+        if (!current()) return;
+        clearTimeout(this.muteTimer);
+        this.muteTimer = setTimeout(() => {
+          if (track.muted) interrupt();
+        }, 3000);
+      };
+      track.onmute = muted;
+      if (track.muted) muted();
       const recover = () => {
         if (!current()) return;
         clearTimeout(this.recovery);
         if (ctx.state === "running") return;
-        if (String(ctx.state) === "interrupted" || ctx.state === "closed") return interrupt();
+        if (ctx.state === "closed") return interrupt();
         // WebKit can leave resume() pending until a fresh gesture.
         this.recovery = setTimeout(() => {
           if (ctx.state !== "running") interrupt();
-        }, 1500);
-        void ctx.resume().catch(interrupt);
+        }, 3000);
+        void ctx.resume().catch(() => {});
       };
       ctx.onstatechange = recover;
       recover();
@@ -74,9 +90,10 @@ export class VoiceMic {
   release() {
     this.epoch++;
     clearTimeout(this.recovery);
+    clearTimeout(this.muteTimer);
     this.pending = undefined;
     this.stream?.getTracks().forEach((track) => {
-      track.onended = track.onmute = null;
+      track.onended = track.onmute = track.onunmute = null;
       track.stop();
     });
     this.stream = undefined;

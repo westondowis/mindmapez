@@ -60,10 +60,12 @@ export function verbosityHint(t: { turns: number; bargeIns: number; topics: stri
 
 /** Silence after the last recognised speech before a thought is dispatched (3.5 s so people can pause and finish a long thought); partials re-arm it. */
 export const VAD_SILENCE_MS = 3500;
+export const TURN_PAUSE_MS = 2000;
+
 /** Let unfinished clauses breathe. Recorder chunks already include trailing quiet. */
 export function adaptivePause(text: string, interim: boolean, recorded: boolean) {
   const unfinished = /(?:[,;…-]|\b(?:um|uh|and|or|so|but|because|then|to|about|with|the|if|when|also|that))\s*[.]*$/i.test(text);
-  const pause = unfinished ? VAD_SILENCE_MS : interim ? 2000 : /[.!?]$/.test(text) || isSmallTalk(text) ? 850 : 1500;
+  const pause = unfinished ? VAD_SILENCE_MS : interim ? 2300 : TURN_PAUSE_MS;
   return recorded ? Math.max(160, pause - 650) : pause;
 }
 

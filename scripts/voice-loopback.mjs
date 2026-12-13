@@ -60,6 +60,7 @@ try {
               },
               ev,
             ),
+          release: () => mic.release(),
           cancelSpeech() {},
           speak() {},
           process: async () => "",

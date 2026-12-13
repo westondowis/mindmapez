@@ -7,12 +7,22 @@ export type Phase =
 export type RecognizerEvents = {
   onResult: (results: { text: string; final: boolean }[]) => void;
   onEnd: () => void;
+  onReady?: () => void;
+  isPlaying?: () => boolean;
+  continuous?: () => boolean;
   onError: (code?: string) => void;
   /** Recorder-based capture (iPhone): true when speech starts, false when that chunk's speech is over. While true the pause timer is held. */
   onActivity?: (active: boolean) => void;
 };
 
-export type Recognizer = { start: () => void; stop: () => void; abort: () => void };
+export type Recognizer = {
+  start(): void;
+  stop(): void;
+  abort(): void;
+  /** Keep the capture alive across a reply and forget the completed turn's results. */
+  nextTurn?: () => void;
+  waitsForReady?: boolean;
+};
 
 export type RealtimeEvents = {
   ready(): void;
@@ -94,6 +104,9 @@ export class VoiceSession {
   /** Text kept from recognizers that ended earlier in the same thought. */
   private carry = "";
   private idleRestarts = 0;
+  private openedAt = 0;
+  private readyTimer?: ReturnType<typeof setTimeout>;
+  private duplex = false;
   /** True when this turn was opened without a tap (continuous mode); a blocked mic then falls back to idle, not an error. */
   private autoOpened = false;
   private spoken = "";
@@ -125,6 +138,7 @@ export class VoiceSession {
 
   private teardownRecognizer() {
     this.clearTimer();
+    clearTimeout(this.readyTimer);
     this.clearRestart();
     this.pendingOpen = null;
     const rec = this.rec;
@@ -249,18 +263,43 @@ export class VoiceSession {
     this.opts.onEngine?.("fallback");
     this.recording = false;
     this.sendOnEnd = false;
-    this.setPhase("listening");
+    this.duplex = false;
+    if (this.cooling) this.setPhase(this.autoOpened ? "listening" : "connecting");
     this.whenReady(() => this.openRecognizer(gen));
   }
 
   /** Create and start one recognizer for the current thought (also used to continue it after an end). */
   private openRecognizer(gen: number) {
-    if (gen !== this.gen || this.phase !== "listening") return;
-    const live = () => gen === this.gen && this.phase === "listening" && this.rec === rec;
+    if (gen !== this.gen || !this.active) return;
+    const current = () => gen === this.gen && this.rec === rec && this.active;
+    const live = () => current() && this.phase === "listening";
+    const ready = () => {
+      if (!current()) return;
+      clearTimeout(this.readyTimer);
+      this.openedAt = Date.now();
+      if (this.phase === "connecting") this.setPhase("listening");
+    };
     const rec = this.ports.createRecognizer(
       { continuous: !this.opts.iosSingle },
       {
+        onReady: ready,
+        isPlaying: () => this.phase === "speaking",
+        continuous: this.opts.isContinuous,
         onResult: (results) => {
+          if (!current()) return;
+          ready();
+          if (this.duplex && !live()) {
+            const heard = results
+              .map((r) => r.text)
+              .join(" ")
+              .trim();
+            if (
+              !heard ||
+              (this.phase === "speaking" && !this.opts.isUserSpeech?.(heard, this.spoken))
+            )
+              return;
+            this.resumeInput();
+          }
           if (!live()) return;
           const finals = results.filter((r) => r.final).map((r) => r.text);
           this.final = [this.carry, ...finals].join(" ").trim();
@@ -278,35 +317,42 @@ export class VoiceSession {
             this.timer = setTimeout(() => gen === this.gen && this.commit(), this.delay());
         },
         onEnd: () => {
-          if (live()) this.ended(gen);
+          if (current()) this.ended(gen);
         },
         onActivity: (active) => {
+          if (!current()) return;
+          if (active && this.duplex) this.resumeInput();
           if (!live()) return;
           this.recording = active;
           if (active) this.clearTimer(); // still talking: never send a half-spoken thought
         },
         onError: (code) => {
-          if (!live()) return;
+          if (!current()) return;
           if (code === "not-allowed" || code === "service-not-allowed") {
-            this.teardownRecognizer();
-            if (this.autoOpened) return this.toIdle(); // a restart without a tap was refused: "Tap to continue"
-            this.opts.onReply?.(
-              "Microphone access was blocked. Allow it in Settings and tap again.",
+            if (this.autoOpened && !rec?.waitsForReady) return this.toIdle();
+            this.captureFailure(
+              code === "service-not-allowed"
+                ? "Speech recognition is unavailable. Check dictation permissions or use server transcription."
+                : "Microphone access was blocked. Allow it in Settings and tap again.",
             );
-            this.setPhase("error");
             return;
           }
           if (code === "transcription" || code === "audio-capture") {
-            this.teardownRecognizer();
-            this.opts.onReply?.("Audio capture or transcription failed. Tap to retry.");
-            this.setPhase("error");
+            this.captureFailure(
+              code === "transcription"
+                ? "Could not transcribe the recording. Check the speech provider and tap to retry."
+                : "Could not capture audio. Check your microphone and tap to retry.",
+            );
             return;
           }
           // Benign endings (nothing heard, aborted by a racing start) continue the thought when holding.
           if ((code === "no-speech" || code === "aborted") && this.holding())
             return this.ended(gen);
-          this.clearTimer();
           if (this.text()) this.commit();
+          else if (rec?.waitsForReady)
+            this.captureFailure(
+              "Dictation stopped (" + (code || "unknown error") + "). Tap to retry.",
+            );
           else this.toIdle();
         },
       },
@@ -319,14 +365,46 @@ export class VoiceSession {
       return;
     }
     this.rec = rec;
+    this.duplex = !!rec.nextTurn && this.opts.isContinuous();
+    this.openedAt = Date.now();
+    if (this.phase !== "thinking" && this.phase !== "speaking") {
+      this.setPhase(rec.waitsForReady ? "connecting" : "listening");
+    }
+    if (rec.waitsForReady) {
+      this.readyTimer = setTimeout(() => {
+        if (current())
+          this.captureFailure("Microphone did not start. Check permissions and tap to retry.");
+      }, 30000);
+    }
     try {
       rec.start();
     } catch {
-      // Blocked or racing: keep what was said, otherwise wait for the next tap.
-      this.rec = null;
-      if (this.text()) this.commit();
-      else this.toIdle();
+      if (this.opts.isContinuous() && rec.waitsForReady) this.ended(gen);
+      else if (this.text()) this.commit();
+      else if (this.opts.isContinuous()) this.ended(gen);
+      else this.captureFailure("Dictation could not start. Tap to retry.");
     }
+  }
+
+  private captureFailure(message: string) {
+    this.active = false;
+    this.gen++;
+    this.turn++;
+    this.teardownRecognizer();
+    this.ports.cancelSpeech();
+    this.opts.onSpeaking?.(false);
+    this.opts.onReply?.(message);
+    this.setPhase("error");
+  }
+
+  private resumeInput() {
+    if (this.phase !== "speaking" && this.phase !== "thinking") return;
+    this.turn++;
+    this.opts.onBargeIn?.();
+    this.setPhase("interrupted");
+    this.ports.cancelSpeech();
+    this.opts.onSpeaking?.(false);
+    this.setPhase("listening");
   }
 
   /**
@@ -335,7 +413,10 @@ export class VoiceSession {
    * the silence timer (armed at the last words) decide when to send.
    */
   private ended(gen: number) {
+    clearTimeout(this.readyTimer);
     const t = this.text();
+    // A normal dictation timeout is not a failed start. Bound only rapid failures.
+    if (Date.now() - this.openedAt > 1500) this.idleRestarts = 0;
     const keepGoing =
       !this.sendOnEnd &&
       this.holding() &&
@@ -344,7 +425,11 @@ export class VoiceSession {
     if (!keepGoing) {
       this.clearTimer();
       if (t) this.commit();
-      else this.toIdle(); // empty transcript: never thinking, never an API call
+      else if (this.opts.isContinuous() && this.rec?.waitsForReady && !this.sendOnEnd)
+        this.captureFailure(
+          "This browser stopped dictation repeatedly. Check speech recognition access or enable server transcription.",
+        );
+      else this.toIdle();
       return;
     }
     if (!t) this.idleRestarts++;
@@ -365,11 +450,15 @@ export class VoiceSession {
       /* already ended */
     }
     this.clearRestart();
-    this.restartTimer = setTimeout(() => {
-      this.restartTimer = null;
-      if (gen !== this.gen || this.phase !== "listening") return;
-      this.whenReady(() => this.openRecognizer(gen));
-    }, this.opts.restartMs ?? 100);
+    const delay = this.opts.restartMs ?? 100;
+    this.restartTimer = setTimeout(
+      () => {
+        this.restartTimer = null;
+        if (gen !== this.gen || !this.active) return;
+        this.whenReady(() => this.openRecognizer(gen));
+      },
+      rec?.waitsForReady ? Math.min(2000, delay * 2 ** Math.max(0, this.idleRestarts - 1)) : delay,
+    );
   }
 
   private toIdle() {
@@ -381,12 +470,16 @@ export class VoiceSession {
 
   /** Tap on the main button: stops a live capture (sending only real text) or starts one. */
   tap() {
+    if (this.phase === "listening" && this.opts.isContinuous() && (this.duplex || this.rtc))
+      return this.stop();
     if (this.rtc) {
       if (this.phase === "connecting") return this.stop();
       if (this.phase === "speaking" || this.phase === "thinking") this.bargeIn();
       else if (!this.rtc.commit()) this.stop();
       return;
     }
+    if (this.phase === "connecting") return this.stop();
+    if (this.phase === "speaking" || this.phase === "thinking") return this.bargeIn();
     if (this.phase === "listening" && this.recording) {
       this.sendOnEnd = true;
       this.rec?.stop();
@@ -403,9 +496,17 @@ export class VoiceSession {
   private commit() {
     const text = this.text();
     if (!text) return this.toIdle();
-    this.gen++;
-    // The recognizer must be fully stopped before any speech so iOS leaves the call/earpiece route.
-    this.teardownRecognizer();
+    if (this.duplex && this.opts.isContinuous() && !this.sendOnEnd) {
+      this.clearTimer();
+      this.rec?.nextTurn?.();
+      this.final = this.interim = this.carry = "";
+      this.recording = false;
+      this.sendOnEnd = false;
+    } else {
+      this.duplex = false;
+      this.gen++;
+      this.teardownRecognizer();
+    }
     this.setPhase("thinking");
     const turn = ++this.turn;
     this.ports.process(text).then(
@@ -417,6 +518,7 @@ export class VoiceSession {
         const msg = "Something went wrong. Please try again.";
         const detail = err instanceof Error && err.message ? ` (${err.message.slice(0, 120)})` : "";
         this.opts.onReply?.(msg + detail);
+        if (this.duplex) return this.captureFailure(msg + detail);
         this.setPhase("error");
         this.say(msg, turn, true);
       },
@@ -429,6 +531,11 @@ export class VoiceSession {
     const done = () => {
       if (finished || turn !== this.turn) return;
       finished = true;
+      if (!isError && this.duplex && this.active && this.opts.isContinuous()) {
+        this.opts.onSpeaking?.(false);
+        this.setPhase("listening");
+        return;
+      }
       this.teardownRecognizer();
       this.opts.onSpeaking?.(false);
       if (!isError && this.active && this.opts.isContinuous()) {
@@ -444,7 +551,7 @@ export class VoiceSession {
     if (!isError) {
       this.setPhase("speaking");
       this.spoken = text;
-      this.listenWhileSpeaking(turn);
+      if (!this.duplex) this.listenWhileSpeaking(turn);
     }
     this.ports.speak(text, {
       onStart: () => {
@@ -514,6 +621,7 @@ export class VoiceSession {
       if (this.rtc) this.setPhase("listening");
       return;
     }
+    if (this.duplex) return this.resumeInput();
     if (this.phase !== "speaking") return;
     this.turn++;
     this.ports.cancelSpeech();

@@ -85,3 +85,102 @@ describe("iOS continuous listening", () => {
     assert.deepEqual(h.log.filter((x) => x === "barge" || x === "cancelSpeech"), ["barge", "cancelSpeech"]);
   });
 });
+
+describe("mobile capture lifecycle", () => {
+  function mobile(continuous = true) {
+    let rec!: RecognizerEvents;
+    let resolve!: (text: string) => void;
+    let complete!: () => void;
+    const log: string[] = [];
+    const session = new VoiceSession({
+      createRecognizer: (_, events) => {
+        rec = events;
+        return {
+          waitsForReady: true, start: () => log.push("open"), stop() {},
+          nextTurn: () => log.push("reset"), abort: () => log.push("abort"),
+        };
+      },
+      process: text => new Promise<string>(done => { log.push(text); resolve = done; }),
+      cancelSpeech: () => log.push("cancel"),
+      speak: (text, events) => { log.push(text); complete = events.onEnd; },
+      release: () => log.push("release"),
+    }, {
+      silenceMs: 2000, restartMs: 120, iosSingle: true, isContinuous: () => continuous,
+      isUserSpeech: () => true, onPhase() {},
+    });
+    session.start();
+    return { session, log, events: () => rec, reply: async (text: string) => { resolve(text); await Promise.resolve(); }, finish: () => complete() };
+  }
+
+  it("keeps capture through thinking and playback and preserves the interrupting words", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const h = mobile();
+    const r = h.events();
+    assert.equal(h.session.phase, "connecting");
+    r.onReady?.();
+    assert.equal(h.session.phase, "listening");
+    const dictate = (text: string) => {
+      r.onActivity?.(false);
+      r.onResult([{ text, final: true }]);
+      t.mock.timers.tick(2000);
+    };
+    dictate("first");
+    r.onActivity?.(true);
+    await h.reply("obsolete");
+    assert.ok(!h.log.includes("obsolete"));
+    dictate("continuation");
+    await h.reply("hello");
+    assert.equal(h.session.phase, "speaking");
+    r.onActivity?.(true);
+    assert.equal(h.log.at(-1), "cancel");
+    assert.equal(h.session.phase, "listening");
+    h.finish();
+    dictate("wait one second");
+    await h.reply("okay");
+    h.finish();
+    assert.equal(h.session.phase, "listening");
+    assert.equal(h.log.filter(x => x === "open").length, 1);
+    assert.ok(h.log.includes("wait one second"));
+    assert.ok(!h.log.includes("release"));
+    h.session.stop();
+    assert.equal(h.log.at(-1), "release");
+  });
+
+  it("does not exhaust the startup retry budget on ordinary silence", t => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+    const h = mobile();
+    for (let i = 0; i < 12; ++i) {
+      h.events().onReady?.();
+      t.mock.timers.tick(9000);
+      h.events().onEnd();
+      t.mock.timers.tick(120);
+    }
+    h.events().onReady?.();
+    assert.equal(h.session.phase, "listening");
+    h.session.stop();
+  });
+
+  it("reports a startup failure instead of silently returning to idle", t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const h = mobile();
+    for (let i = 0; i < 7; ++i) {
+      h.events().onEnd();
+      t.mock.timers.tick(2500);
+    }
+    assert.equal(h.session.phase, "error");
+    assert.ok(h.log.includes("release"));
+  });
+
+  it("with continuous off, releases after one reply and ignores late audio", async t => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const h = mobile(false);
+    h.events().onReady?.();
+    h.events().onResult([{ text: "once", final: true }]);
+    t.mock.timers.tick(2000);
+    await h.reply("done");
+    h.finish();
+    h.events().onActivity?.(true);
+    assert.equal(h.session.phase, "idle");
+    assert.equal(h.log.at(-1), "release");
+  });
+});

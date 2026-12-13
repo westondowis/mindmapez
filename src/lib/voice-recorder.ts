@@ -19,9 +19,10 @@ function dataUrl(blob: Blob): Promise<string> {
 export function recorderRecognizer(
   mic: VoiceMic,
   ev: RecognizerEvents,
-  transcribe: (data: string) => Promise<string | null>,
+  transcribe: (data: string, signal: AbortSignal) => Promise<string | null>,
 ): Recognizer | null {
   if (typeof MediaRecorder === "undefined" || !navigator.mediaDevices?.getUserMedia) return null;
+  const request = new AbortController();
   let dead = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   let current: MediaRecorder | undefined;
@@ -33,6 +34,7 @@ export function recorderRecognizer(
 
   const abort = () => {
     dead = true;
+    request.abort();
     clearInterval(timer);
     if (current && current.state !== "inactive") current.stop();
   };
@@ -60,12 +62,14 @@ export function recorderRecognizer(
         rec.onstop = () => resolve();
       });
       rec.start(250);
+      ev.onReady?.();
       const startTime = performance.now();
       let last = 0;
       let voiced = 0;
       const end = (manual: boolean) => {
         clearInterval(timer);
         finish = undefined;
+        if (rec.state === "inactive") return ev.onError("audio-capture");
         rec.stop();
         if (speaking) {
           pending++;
@@ -78,7 +82,7 @@ export function recorderRecognizer(
                 new Blob(parts, { type: rec.mimeType || mimeType || "audio/mp4" }),
               );
               if (dead) return;
-              const text = (await transcribe(url))?.trim();
+              const text = (await transcribe(url, request.signal))?.trim();
               if (dead) return;
               if (!text) return ev.onError("transcription");
               results.push({ text, final: true });
@@ -90,7 +94,7 @@ export function recorderRecognizer(
               if (!dead) ev.onError("transcription");
             });
         }
-        if (manual || (!pending && !results.length)) {
+        if (manual || (!ev.continuous?.() && !pending && !results.length)) {
           void queue.then(() => {
             if (!dead) ev.onEnd();
           });
@@ -111,18 +115,23 @@ export function recorderRecognizer(
         const rms = Math.sqrt(sum / samples.length);
         const now = performance.now();
         flat = rms === 0 ? flat + FRAME_MS : 0;
-        if (flat >= 2000 && (ctx.state !== "running" || stream.getAudioTracks()[0]?.muted)) {
+        if (flat >= 3500 && (ctx.state !== "running" || stream.getAudioTracks()[0]?.muted)) {
           ev.onError("audio-capture");
           return;
         }
-        if (rms > Math.max(0.014, floor * 2.5)) {
+        const overReply = !speaking && !!ev.isPlaying?.();
+        const threshold = overReply ? Math.max(0.055, floor * 3) : Math.max(0.012, floor * 2.5);
+        if (rms > threshold) {
           voiced += FRAME_MS;
           last = now;
           if (!speaking && voiced >= 80) {
             speaking = true;
             ev.onActivity?.(true);
           }
-        } else floor = floor * 0.95 + rms * 0.05;
+        } else {
+          if (!speaking) voiced = 0;
+          if (!overReply) floor = floor * 0.95 + rms * 0.05;
+        }
         if (
           (speaking && now - last >= CHUNK_END_SILENCE_MS) ||
           now - startTime >= (speaking ? 30000 : IDLE_WINDOW_MS)
@@ -137,6 +146,10 @@ export function recorderRecognizer(
       void start().catch((err) => {
         if (!dead) ev.onError(err?.name === "NotAllowedError" ? "not-allowed" : "audio-capture");
       });
+    },
+    waitsForReady: true,
+    nextTurn: () => {
+      results.length = 0;
     },
     stop: () => finish?.(),
     abort,

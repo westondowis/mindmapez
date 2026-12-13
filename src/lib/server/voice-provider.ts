@@ -39,7 +39,8 @@ export function realtimeConfig(
           : {
               type: "semantic_vad",
               eagerness: "auto",
-              create_response: true,
+              // The client gives the speaker a continuation window before requesting a reply.
+              create_response: false,
               interrupt_response: true,
             },
       },

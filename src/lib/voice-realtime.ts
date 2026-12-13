@@ -1,3 +1,4 @@
+import { TURN_PAUSE_MS } from "./voice.ts";
 import type { VoiceMic } from "./voice-mic.ts";
 import { startEnergyMonitor } from "./voice-energy.ts";
 import type { RealtimeEvents, RealtimePort } from "./voice-session.ts";
@@ -22,6 +23,11 @@ type Wire = {
 
 // Model completion and audible completion are separate events on WebRTC.
 export function realtimeProtocol(wire: Wire, ev: RealtimeEvents) {
+  let quiet: ReturnType<typeof setTimeout> | undefined;
+  function cancelWait() {
+    clearTimeout(quiet);
+    quiet = undefined;
+  }
   let response = "";
   let generating = false;
   let playing = false;
@@ -53,6 +59,7 @@ export function realtimeProtocol(wire: Wire, ev: RealtimeEvents) {
   };
   function interrupt() {
     if (closed) return;
+    cancelWait();
     turnEnd = undefined;
     pending.abort();
     pending = new AbortController();
@@ -98,6 +105,7 @@ export function realtimeProtocol(wire: Wire, ev: RealtimeEvents) {
     if (id && msg.type !== "response.created" && id !== response) return;
     switch (msg.type) {
       case "input_audio_buffer.speech_started":
+        cancelWait();
         latestItem = msg.item_id;
         hearing = true;
         ev.speech();
@@ -106,8 +114,19 @@ export function realtimeProtocol(wire: Wire, ev: RealtimeEvents) {
         hearing = false;
         turnEnd = performance.now();
         firstTranscript = firstAudio = false;
-        if (!ev.continuous()) wire.input(false);
-        ev.thinking();
+        if (ev.continuous()) {
+          // Semantic VAD commits the audio. Never double-commit it or reply mid-pause.
+          cancelWait();
+          quiet = setTimeout(() => {
+            quiet = undefined;
+            if (closed || hearing) return;
+            ev.thinking();
+            wire.send({ type: "response.create" });
+          }, TURN_PAUSE_MS);
+        } else {
+          wire.input(false);
+          ev.thinking();
+        }
         break;
       case "input_audio_buffer.committed":
         latestItem = msg.item_id;
@@ -116,6 +135,7 @@ export function realtimeProtocol(wire: Wire, ev: RealtimeEvents) {
         if (msg.transcript && (!latestItem || latestItem === msg.item_id)) ev.line(msg.transcript);
         break;
       case "response.created":
+        cancelWait();
         response = msg.response!.id;
         generating = true;
         transcript = "";
@@ -183,6 +203,12 @@ export function realtimeProtocol(wire: Wire, ev: RealtimeEvents) {
     receive,
     interrupt,
     commit() {
+      if (quiet !== undefined) {
+        cancelWait();
+        ev.thinking();
+        wire.send({ type: "response.create" });
+        return true;
+      }
       if (ev.continuous() && !hearing) return false;
       hearing = false;
       turnEnd = performance.now();
@@ -194,6 +220,7 @@ export function realtimeProtocol(wire: Wire, ev: RealtimeEvents) {
       return true;
     },
     close() {
+      cancelWait();
       closed = true;
       pending.abort();
     },
@@ -220,6 +247,7 @@ export function connectRealtime(opts: Connection, ev: RealtimeEvents): RealtimeP
     if (!signal.aborted) ev.fail();
   };
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let disconnected: ReturnType<typeof setTimeout> | undefined;
   function flush() {
     ++playback;
     audio.muted = true;
@@ -275,7 +303,9 @@ export function connectRealtime(opts: Connection, ev: RealtimeEvents): RealtimeP
       }
     };
     peer.onconnectionstatechange = () => {
-      if (["failed", "closed", "disconnected"].includes(peer.connectionState)) fail();
+      clearTimeout(disconnected);
+      if (peer.connectionState === "disconnected") disconnected = setTimeout(fail, 4000);
+      if (["failed", "closed"].includes(peer.connectionState)) fail();
     };
     peer.ontrack = (e) => {
       if (signal.aborted) return;
@@ -307,13 +337,14 @@ export function connectRealtime(opts: Connection, ev: RealtimeEvents): RealtimeP
       if (signal.aborted) return;
       controller.abort();
       clearTimeout(timeout);
+      clearTimeout(disconnected);
       protocol.close();
       stopMonitor?.();
       flush();
       channel?.close();
       pc?.close();
       remote?.getTracks().forEach((track) => track.stop());
-      mic.release();
+      // Session owns the mic. A recorder downgrade reuses its already granted stream.
     },
   };
 }

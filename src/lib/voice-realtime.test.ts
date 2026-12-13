@@ -61,6 +61,31 @@ function rig(continuous = true) {
 }
 
 describe("realtime session", () => {
+  it("waits two seconds, cancels on continuation and never replies after stop", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const h = rig();
+    h.events.ready();
+    const speak = () => h.receive({ type: "input_audio_buffer.speech_started" });
+    const pause = () => h.receive({ type: "input_audio_buffer.speech_stopped" });
+    speak();
+    pause();
+    t.mock.timers.tick(1900);
+    speak();
+    t.mock.timers.tick(800);
+    assert.deepEqual(h.log, []);
+    pause();
+    t.mock.timers.tick(1999);
+    assert.equal(h.session.phase, "listening");
+    t.mock.timers.tick(1);
+    assert.deepEqual(h.log, ["response.create"]);
+    assert.equal(h.session.phase, "thinking");
+    speak();
+    pause();
+    h.session.stop();
+    t.mock.timers.tick(2500);
+    assert.equal(h.log.filter((value) => value === "response.create").length, 1);
+  });
+
   it("cuts playback before cancel + clear and ignores late callbacks", () => {
     const h = rig();
     h.begin();
@@ -289,6 +314,7 @@ it("uses authenticated, policy-filtered context, tools and review-only writes", 
       null,
     );
     assert.equal(config.audio.input.turn_detection?.type, "semantic_vad");
+    assert.equal(config.audio.input.turn_detection?.create_response, false);
     assert.equal(await negotiate("v=0", config, ""), null);
     const request: typeof fetch = async (_, init) => {
       assert.ok(init?.body instanceof FormData);
