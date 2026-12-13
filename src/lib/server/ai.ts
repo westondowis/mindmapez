@@ -117,8 +117,9 @@ export async function transcribeAudio(dataUrl: string): Promise<string | null> {
   const header = dataUrl.slice(0, comma);
   const b64 = dataUrl.slice(comma + 1);
   const mime = /data:([^;]+)/.exec(header)?.[1] ?? "audio/webm";
+  if (!/^audio\/(mp4|webm|ogg|wav|mpeg|x-m4a)$/i.test(mime) || b64.length > 8_000_000) return null;
   const bytes = Buffer.from(b64, "base64");
-  if (bytes.length > 6_000_000) return null;
+  if (!bytes.length || bytes.length > 6_000_000) return null;
 
   const form = new FormData();
   form.append("model", "whisper-1");
@@ -133,6 +134,7 @@ export async function transcribeAudio(dataUrl: string): Promise<string | null> {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}` },
       body: form,
+      signal: AbortSignal.timeout(15000),
     });
     if (!res.ok) return null;
     const json = (await res.json()) as { text?: string };
@@ -164,7 +166,7 @@ export async function synthesizeSpeechText(
 ): Promise<SpeechResult> {
   const apiKey = env.LLM_API_KEY?.trim();
   if (!apiKey) return { ok: false, reason: "no_key" };
-  const clean = text.replace(/[*_#`>]+/g, "").replace(/\s+/g, " ").trim().slice(0, TTS_MAX_CHARS);
+  const clean = text.replace(/^\s*(?:[-•]|\d+[.)])\s+/gm, "").replace(/[*_#`>]+/g, "").replace(/\s+/g, " ").trim().slice(0, TTS_MAX_CHARS);
   if (!clean) return { ok: false, reason: "empty" };
   const baseUrl = (env.LLM_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
   try {
@@ -209,6 +211,7 @@ export async function transcribeSpeechText(
   const comma = dataUrl.indexOf(",");
   if (comma < 0) return null;
   const mime = /data:([^;,]+)/.exec(dataUrl.slice(0, comma))?.[1] ?? "audio/mp4";
+  if (!/^audio\/(mp4|webm|ogg|wav|mpeg)$/i.test(mime)) return null;
   const bytes = Buffer.from(dataUrl.slice(comma + 1), "base64");
   if (bytes.length < 800 || bytes.length > 6_000_000) return null;
   const ext = mime.includes("mp4") ? "mp4" : mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : "webm";
@@ -237,6 +240,6 @@ export const transcribeSpeech = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .inputValidator((d: { dataUrl: string }) => ({ dataUrl: String(d?.dataUrl ?? "").slice(0, 9_000_000) }))
   .handler(async ({ data }): Promise<{ ok: true; text: string } | { ok: false }> => {
-    const text = await transcribeSpeechText(data.dataUrl);
+    const text = await transcribeAudio(data.dataUrl);
     return text ? { ok: true, text } : { ok: false };
   });

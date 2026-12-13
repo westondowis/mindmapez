@@ -1,3 +1,4 @@
+import { voiceScope } from "./voice-data";
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { getSql } from "@/lib/db";
@@ -27,10 +28,10 @@ type Payload = { summary: string; bullets: string[]; script: string | null; audi
 /** Everything the model may see about one memory or branch, scoped to this user. */
 async function loadSource(sql: Sql, userId: string, type: ExplainTarget, id: string): Promise<Source | null> {
   if (type === "memory") {
-    const rows = await sql<{ title: string; body: string | null; ai_summary: string | null; transcript: string | null; tags_json: string | null; extracted_metadata_json: unknown }>`
+    const rows = await sql.query<{ title: string; body: string | null; ai_summary: string | null; transcript: string | null; tags_json: string | null; extracted_metadata_json: unknown }>(voiceScope + `
       select title, body, ai_summary, transcript, tags_json, extracted_metadata_json
-      from memories where id = ${id} and user_id = ${userId}
-    `;
+      from visible where id = $2
+    `, [userId, id]);
     const r = rows[0];
     if (!r) return null;
     let tags = "";
@@ -54,15 +55,15 @@ async function loadSource(sql: Sql, userId: string, type: ExplainTarget, id: str
     ].filter(Boolean).join("\n").slice(0, EXPLAIN_SOURCE_CHARS);
     return { title: r.title, text };
   }
-  const c = await sql<{ name: string; description: string | null }>`select name, description from concepts where id = ${id} and user_id = ${userId}`;
+  const c = await sql.query<{ name: string; description: string | null }>(voiceScope + `select name, description from concepts where id = $2 and user_id = $1 and id in (select id from branches)`, [userId, id]);
   if (!c[0]) return null;
-  const mems = await sql<{ title: string; ai_summary: string | null; body: string | null }>`
+  const mems = await sql.query<{ title: string; ai_summary: string | null; body: string | null }>(voiceScope + `
     select m.title, m.ai_summary, substr(m.body, 1, 400) as body
-    from memories m join memory_concepts mc on mc.memory_id = m.id
-    where mc.concept_id = ${id} and mc.user_id = ${userId} and m.user_id = ${userId}
+    from visible m join memory_concepts mc on mc.memory_id = m.id
+    where mc.concept_id = $2 and mc.user_id = $1
     order by m.importance desc, m.created_at desc
     limit 15
-  `;
+  `, [userId, id]);
   const text = [
     `Branch: ${c[0].name}`,
     c[0].description && `Description: ${c[0].description}`,

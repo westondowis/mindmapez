@@ -1,3 +1,4 @@
+import { resolveBranch } from "./voice-data";
 import { distillUserPersonality } from "./personality";
 import { noteVoiceTurn } from "./voice-style";
 import { autoTagText, syncMemoryTags } from "@/lib/tags-core";
@@ -57,6 +58,9 @@ export const queueReview = createServerFn({ method: "POST" })
     const raw = data.raw.trim().slice(0, 8000);
     if (!raw) return { ok: false as const, error: "Nothing to save" };
     const sql = await getSql();
+    if (data.conceptId && !(await resolveBranch(sql, context.userId, data.conceptId)).some(b => b.id === data.conceptId)) {
+      return { ok: false as const, error: "Branch unavailable" };
+    }
     const id = newId();
     await sql`
       insert into pending_reviews

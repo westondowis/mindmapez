@@ -13,6 +13,8 @@ export type BackupSettings = {
 };
 
 export type BackupConcept = {
+  accessPolicy?: string;
+  voicePinned?: boolean;
   id: string;
   name: string;
   kind: string;
@@ -29,6 +31,7 @@ export type BackupConcept = {
 };
 
 export type BackupMemory = {
+  accessPolicy?: string;
   id: string;
   title: string;
   body: string;
@@ -234,6 +237,8 @@ export function parseMindBackup(raw: unknown): { ok: true; backup: MindBackup } 
     const name = asString(c.name).trim();
     if (!id || !name) continue;
     concepts.push({
+      accessPolicy: asString(c.accessPolicy ?? c.access_policy, "allow"),
+      voicePinned: c.voicePinned === true,
       id,
       name: name.slice(0, 80),
       kind: asString(c.kind, "topic").slice(0, 32),
@@ -258,6 +263,7 @@ export function parseMindBackup(raw: unknown): { ok: true; backup: MindBackup } 
     const title = asString(m.title).trim() || "Untitled";
     if (!id) continue;
     memories.push({
+      accessPolicy: asString(m.accessPolicy ?? m.access_policy, "allow"),
       id,
       title: title.slice(0, 160),
       body: asString(m.body).slice(0, 200_000),

@@ -39,7 +39,7 @@ export function pickVoice<T extends Voice>(choice: VoiceChoice, voices: T[]): T 
 export function speechChunks(text: string): string[] {
   const clean = text
     .replace(/[*_#`>]+/g, "")
-    .replace(/^\s*[•-]\s+/gm, "")
+    .replace(/^\s*(?:[•-]|\d+[.)])\s+/gm, "")
     .replace(/\s+/g, " ")
     .trim();
   return clean.match(/[^.!?]+[.!?]*\s*/g)?.map((c) => c.trim()).filter(Boolean) ?? [];
@@ -122,6 +122,7 @@ export function speakNative(
     if (settled) return;
     const v = pickVoice(choice, voices) ?? voices.find((x) => x.lang === "en-US") ?? voices[0] ?? null;
     chunks.forEach((chunk, i) => {
+      if (settled) return;
       const u = new SpeechSynthesisUtterance(chunk);
       if (v) u.voice = v;
       u.lang = v?.lang ?? "en-US";
@@ -130,6 +131,7 @@ export function speakNative(
       u.pitch = choice === "male" ? 0.92 : 1;
       if (i === 0) {
         u.onstart = () => {
+          if (settled) return;
           started = true;
           if (watchdog) clearTimeout(watchdog);
           cb.onStart();
@@ -143,6 +145,7 @@ export function speakNative(
         finish(cb.onError);
       }
     });
+    if (settled) return;
     if (estimateSpeechMs(text) > LONG_SPEECH_MS) {
       keepAlive = setInterval(() => {
         try {
@@ -195,6 +198,7 @@ export function playServerAudio(audio: AudioLike, dataUrl: string, cb: SpeakCall
     audio.onplaying = audio.onended = audio.onerror = null;
     try { audio.pause(); } catch { /* ignore */ }
     try { audio.currentTime = 0; } catch { /* ignore */ }
+    if ("removeAttribute" in audio && typeof audio.removeAttribute === "function") audio.removeAttribute("src");
   };
   const finish = (fn: () => void) => {
     if (settled) return;

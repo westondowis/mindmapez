@@ -1,3 +1,4 @@
+import { VoicePanel } from "@/components/brain/voice-panel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
@@ -620,6 +621,8 @@ export function MeshCanvas({
   const qc = useQueryClient();
   const navigate = useNavigate();
   const saved = useRef(typeof window === "undefined" ? null : loadBrainNav());
+  const [speaking, setSpeaking] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
   const [sectorId, setSectorId] = useState<string | null>(
     touring || guide ? null : (saved.current?.sectorId ?? null),
   );
@@ -1232,8 +1235,27 @@ export function MeshCanvas({
       </div>
       {/* Canvas bounds depend only on navigation level, never selection or floating card height. */}
       <div ref={frameRef} data-testid="graph-canvas-frame" className={cn("absolute inset-x-0 bottom-0 overflow-hidden", showFlow ? "top-[8.75rem] md:top-36" : "top-28")}>
+      <VoicePanel
+        sector={sectorId ?? spotlightId ?? null}
+        branch={branchId ?? detailBranchId ?? null}
+        onSpeaking={setSpeaking}
+        onActiveChange={setVoiceActive}
+        onNavigate={(id) => {
+          const target = graph.concepts.find(c => c.id === id);
+          if (!target) return false;
+          setSearchFocus(null);
+          setDetailBranchId(null);
+          setSelectedId(id);
+          setSectorId(target.sectorId);
+          setBranchId(id);
+          setExpanded(previous => new Set(previous).add(id));
+          return true;
+        }}
+      />
       {!showFlow ? (
         <BrainOverview
+          speaking={speaking}
+          voiceActive={voiceActive}
           concepts={graph.concepts}
           sectors={sectors}
           sectorStats={graph.sectorStats}
@@ -1245,12 +1267,6 @@ export function MeshCanvas({
             setSectorId(id);
             setBranchId(null);
             setSelectedId(null);
-          }}
-          onOpenBranch={(sector, branch) => {
-            playPortalWarpSfx();
-            setSectorId(sector);
-            setBranchId(branch);
-            setSelectedId(branch);
           }}
           onEditSector={(id: BrainSectorId) => {
             setActionError(null);

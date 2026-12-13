@@ -70,10 +70,12 @@ export function createTurnProcessor(deps: TurnDeps) {
     } catch {
       // keep the raw-text payload
     }
-    const q = await deps.queue(payload);
-    if (!q.ok) {
-      draft = [raw];
-      throw new Error(q.error ?? "Could not queue that note");
+    try {
+      const q = await deps.queue(payload);
+      if (!q.ok) throw new Error(q.error ?? "Could not queue that note");
+    } catch (error) {
+      draft.unshift(raw);
+      throw error;
     }
     deps.onQueued?.();
     return payload.conceptName ? `Stored for review under ${payload.conceptName}.` : "Stored for review as a new memory.";

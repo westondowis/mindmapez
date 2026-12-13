@@ -1,3 +1,5 @@
+import { microphoneConstraints } from "./voice-mic";
+import { isIOSWebKit } from "./voice";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type RecStatus =
@@ -39,6 +41,7 @@ export function useRecorder() {
   const [transcript, setTranscript] = useState("");
   const [interim, setInterim] = useState("");
 
+  const generation = useRef(0);
   const recRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunks = useRef<Blob[]>([]);
@@ -53,6 +56,7 @@ export function useRecorder() {
   statusRef.current = status;
 
   const tearDownStream = useCallback(() => {
+    generation.current++;
     cancelAnimationFrame(raf.current);
     window.clearInterval(tick.current);
     analyserRef.current = null;
@@ -69,6 +73,7 @@ export function useRecorder() {
   }, []);
 
   const reset = useCallback(() => {
+    tearDownStream();
     recRef.current = null;
     chunks.current = [];
     elapsedBase.current = 0;
@@ -83,7 +88,7 @@ export function useRecorder() {
     setInterim("");
     setError(null);
     setStatus("idle");
-  }, []);
+  }, [tearDownStream]);
 
   const cancel = useCallback(() => {
     try {
@@ -186,6 +191,9 @@ export function useRecorder() {
       return;
     }
     setError(null);
+    window.dispatchEvent(new Event("mindmeld:pause-voice"));
+    const token = ++generation.current;
+    statusRef.current = "requesting";
     setStatus("requesting");
     setBlob(null);
     setBlobUrl((prev) => {
@@ -193,20 +201,26 @@ export function useRecorder() {
       return null;
     });
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia(microphoneConstraints);
+      if (generation.current !== token) {
+        stream.getTracks().forEach(t => t.stop());
+        return;
+      }
       streamRef.current = stream;
       const mime = pickMime();
       const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       chunks.current = [];
       rec.ondataavailable = (e) => {
-        if (e.data.size) chunks.current.push(e.data);
+        if (generation.current === token && e.data.size) chunks.current.push(e.data);
       };
       rec.onerror = () => {
+        if (generation.current !== token) return;
         setStatus("error");
         setError("The recording failed. Try again, or type the note.");
         tearDownStream();
       };
       rec.onstop = () => {
+        if (generation.current !== token) return;
         const type = rec.mimeType || "audio/webm";
         const file = new Blob(chunks.current, { type });
         if (file.size > 0) {
@@ -225,8 +239,9 @@ export function useRecorder() {
       setStatus("recording");
       startMeter(stream);
       startTimer();
-      startSpeech();
+      if (!isIOSWebKit()) startSpeech();
     } catch (err) {
+      if (generation.current !== token) return;
       const name = err instanceof DOMException ? err.name : "";
       if (name === "NotAllowedError" || name === "PermissionDeniedError") {
         setStatus("denied");
@@ -285,7 +300,7 @@ export function useRecorder() {
     try {
       rec.resume();
       startTimer();
-      startSpeech();
+      if (!isIOSWebKit()) startSpeech();
       setStatus("recording");
     } catch {
       setError("Could not resume. Stop and start a new take.");
@@ -293,7 +308,13 @@ export function useRecorder() {
   }, [startSpeech, startTimer]);
 
   useEffect(() => {
+    const hide = () => { if (document.hidden && (streamRef.current || statusRef.current === "requesting")) stop(); };
+    const yieldMic = () => { if (streamRef.current || statusRef.current === "requesting") stop(); };
+    document.addEventListener("visibilitychange", hide);
+    window.addEventListener("mindmeld:start-voice", yieldMic);
     return () => {
+      document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("mindmeld:start-voice", yieldMic);
       try {
         if (recRef.current && recRef.current.state !== "inactive") recRef.current.stop();
       } catch {
@@ -305,7 +326,7 @@ export function useRecorder() {
         return null;
       });
     };
-  }, [tearDownStream]);
+  }, [stop, tearDownStream]);
 
   return {
     status,

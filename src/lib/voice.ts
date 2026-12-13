@@ -60,6 +60,13 @@ export function verbosityHint(t: { turns: number; bargeIns: number; topics: stri
 
 /** Silence after the last recognised speech before a thought is dispatched (3.5 s so people can pause and finish a long thought); partials re-arm it. */
 export const VAD_SILENCE_MS = 3500;
+/** Let unfinished clauses breathe. Recorder chunks already include trailing quiet. */
+export function adaptivePause(text: string, interim: boolean, recorded: boolean) {
+  const unfinished = /(?:[,;…-]|\b(?:um|uh|and|or|so|but|because|then|to|about|with|the|if|when|also|that))\s*[.]*$/i.test(text);
+  const pause = unfinished ? VAD_SILENCE_MS : interim ? 2000 : /[.!?]$/.test(text) || isSmallTalk(text) ? 850 : 1500;
+  return recorded ? Math.max(160, pause - 650) : pause;
+}
+
 /** Cool-down after aborting a recognizer before the next may start (a start racing an abort fails in Chrome). */
 export const RECOGNIZER_GAP_MS = 250;
 /** Pause before a recognizer that ended on its own is started again in continuous mode. */
@@ -133,10 +140,6 @@ export function rmsOf(samples: ArrayLike<number>): number {
   }
   return Math.sqrt(sum / samples.length);
 }
-/** Elevated RMS required to barge in while the AI is speaking (speaker echo must not trip it). */
-export const BARGE_RMS_THRESHOLD = 0.14;
-/** Elevated energy must persist this long before it counts as a barge-in. */
-export const BARGE_HOLD_MS = 220;
 /**
  * iOS / iPadOS WebKit (incl. iPadOS desktop UA and home-screen PWAs).
  * On these, running getUserMedia alongside webkitSpeechRecognition contends for the

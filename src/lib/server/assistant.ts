@@ -1,3 +1,4 @@
+import { voiceBranches, voiceMemories } from "./voice-data";
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { getSql } from "@/lib/db";
@@ -56,6 +57,7 @@ export const askAssistant = createServerFn({ method: "POST" })
     const patterns = likePatterns(prompt);
     const memories = skipMemory
       ? []
+      : data.voice ? await voiceMemories(sql, context.userId, prompt, 60)
       : patterns.length
       ? await sql<Row>`
           select id, title, body, ai_summary, emotion, tags_json, created_at
@@ -93,7 +95,8 @@ export const askAssistant = createServerFn({ method: "POST" })
       )
       .join("\n");
 
-    const history = await sql<{ role: string; content: string }>`
+    // Prior chat and learned profiles may contain memories whose policy has changed.
+    const history = data.voice ? [] : await sql<{ role: string; content: string }>`
       select role, content from assistant_messages
       where user_id = ${context.userId}
       order by created_at desc
@@ -102,6 +105,7 @@ export const askAssistant = createServerFn({ method: "POST" })
 
     const concepts = skipMemory
       ? []
+      : data.voice ? await voiceBranches(sql, context.userId)
       : await sql<{ id: string; name: string; sector_id: string | null; parent_id: string | null }>`
       select id, name, sector_id, parent_id from concepts where user_id = ${context.userId} order by name
     `;
@@ -111,7 +115,7 @@ export const askAssistant = createServerFn({ method: "POST" })
       .join("\n");
 
     // Learned speaking style (voice and text). Off, or nothing learned yet, keeps the relaxed default prompt.
-    const { block: mirror, level: mirrorLevel } = await personalityPromptBlock(context.userId);
+    const { block: mirror, level: mirrorLevel } = data.voice ? { block: "", level: "off" } : await personalityPromptBlock(context.userId);
     const styleProfile: string | null = null;
     const base = data.voice
       ? voiceSystemPrompt({ styleProfile, branchMap: taxonomy })
@@ -163,9 +167,7 @@ export const voiceIngest = createServerFn({ method: "POST" })
     const raw = data.transcript.trim();
     if (!raw) return { ok: false as const, error: "Empty note" };
     const sql = await getSql();
-    const concepts = await sql<{ id: string; name: string; sector_id: string | null; parent_id: string | null }>`
-      select id, name, sector_id, parent_id from concepts where user_id = ${context.userId}
-    `;
+    const concepts = await voiceBranches(sql, context.userId);
     const words = raw.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3);
     const scored = concepts
       .map((c) => ({

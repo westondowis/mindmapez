@@ -25,6 +25,8 @@ type SettingsRow = {
 };
 
 type ConceptDump = {
+  access_policy: string;
+  voice_pinned: boolean;
   id: string;
   name: string;
   kind: string;
@@ -41,6 +43,7 @@ type ConceptDump = {
 };
 
 type MemoryDump = {
+  access_policy: string;
   id: string;
   title: string;
   body: string;
@@ -143,12 +146,12 @@ export const exportMind = createServerFn({ method: "GET" })
       from user_settings where user_id = ${context.userId}
     `;
     const concepts = await sql<ConceptDump>`
-      select id, name, kind, icon, emoji, color, position_x, position_y, parent_id, sector_id,
+      select access_policy, voice_pinned, id, name, kind, icon, emoji, color, position_x, position_y, parent_id, sector_id,
              description, created_at, updated_at
       from concepts where user_id = ${context.userId}
     `;
     const memories = await sql<MemoryDump>`
-      select id, title, body, memory_type, emotion, importance, ai_impact, ai_summary, transcript,
+      select access_policy, id, title, body, memory_type, emotion, importance, ai_impact, ai_summary, transcript,
              media_url, media_mime, media_name, node_kind, tags_json, access_count, position_x, position_y,
              emoji, color, source_url, source_kind, created_at, updated_at,
              viewer_type, extracted_metadata_json, artifact_state_json, thumb_data_url
@@ -214,6 +217,8 @@ export const exportMind = createServerFn({ method: "GET" })
       concepts: concepts.map((c) => ({
         id: c.id,
         name: c.name,
+        accessPolicy: c.access_policy,
+        voicePinned: c.voice_pinned,
         kind: c.kind,
         icon: c.icon,
         emoji: c.emoji,
@@ -237,6 +242,7 @@ export const exportMind = createServerFn({ method: "GET" })
         return {
           id: m.id,
           title: m.title,
+          accessPolicy: m.access_policy,
           body: m.body,
           memoryType: m.memory_type,
           emotion: m.emotion,
@@ -303,10 +309,10 @@ export const importMind = createServerFn({ method: "POST" })
     for (const c of remapped.concepts) {
       await sql`
         insert into concepts (
-          id, user_id, name, kind, icon, emoji, color, position_x, position_y,
+          access_policy, voice_pinned, id, user_id, name, kind, icon, emoji, color, position_x, position_y,
           parent_id, sector_id, description, created_at, updated_at
         ) values (
-          ${c.id}, ${context.userId}, ${c.name}, ${c.kind}, ${c.icon}, ${c.emoji}, ${c.color},
+          ${c.accessPolicy ?? "allow"}, ${c.voicePinned ?? false}, ${c.id}, ${context.userId}, ${c.name}, ${c.kind}, ${c.icon}, ${c.emoji}, ${c.color},
           ${c.positionX}, ${c.positionY}, ${c.parentId}, ${normalizeSectorId(c.sectorId) || "frontal"}, ${c.description},
           ${c.createdAt}, ${c.updatedAt}
         )
@@ -316,12 +322,12 @@ export const importMind = createServerFn({ method: "POST" })
     for (const m of remapped.memories) {
       await sql`
         insert into memories (
-          id, user_id, title, body, memory_type, emotion, importance, ai_impact, ai_summary,
+          access_policy, id, user_id, title, body, memory_type, emotion, importance, ai_impact, ai_summary,
           transcript, media_url, media_mime, media_name, node_kind, tags_json, access_count,
           position_x, position_y, emoji, color, source_url, source_kind, created_at, updated_at,
           viewer_type, extracted_metadata_json, artifact_state_json, thumb_data_url
         ) values (
-          ${m.id}, ${context.userId}, ${m.title}, ${m.body}, ${m.memoryType}, ${m.emotion},
+          ${m.accessPolicy ?? "allow"}, ${m.id}, ${context.userId}, ${m.title}, ${m.body}, ${m.memoryType}, ${m.emotion},
           ${m.importance}, ${m.aiImpact}, ${m.aiSummary}, ${m.transcript}, ${m.mediaUrl},
           ${m.mediaMime}, ${m.mediaName}, ${m.nodeKind}, ${JSON.stringify(m.tags)}, ${m.accessCount},
           ${m.positionX}, ${m.positionY}, ${m.emoji}, ${m.color}, ${m.sourceUrl}, ${m.sourceKind},

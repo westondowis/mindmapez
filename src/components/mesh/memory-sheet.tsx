@@ -58,28 +58,34 @@ export function MemorySheet({
     setListening(false);
   };
   const startDictation = () => {
-    if (typeof window === "undefined") return;
+    if (typeof window === "undefined" || recRef.current) return;
     const w = window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any };
     const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
     if (!Ctor) return;
     try {
+      window.dispatchEvent(new Event("mindmeld:pause-voice"));
       const rec = new Ctor();
       rec.continuous = true;
       rec.interimResults = false;
       rec.lang = "en-US";
       rec.onresult = (ev: any) => {
+        if (recRef.current !== rec) return;
         let text = "";
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
           if (ev.results[i].isFinal) text += ev.results[i][0].transcript;
         }
         if (text.trim()) setMore((prev) => (prev ? `${prev.replace(/\s+$/, "")} ` : "") + text.trim());
       };
-      rec.onend = () => setListening(false);
-      rec.onerror = () => setListening(false);
+      rec.onend = rec.onerror = () => {
+        if (recRef.current !== rec) return;
+        recRef.current = null;
+        setListening(false);
+      };
       recRef.current = rec;
       rec.start();
       setListening(true);
     } catch {
+      recRef.current = null;
       setListening(false);
     }
   };
@@ -96,7 +102,16 @@ export function MemorySheet({
     stopDictation();
   }, [memoryId]);
 
-  useEffect(() => () => stopDictation(), []);
+  useEffect(() => {
+    const pause = () => { if (document.hidden) stopDictation(); };
+    document.addEventListener("visibilitychange", pause);
+    window.addEventListener("mindmeld:start-voice", stopDictation);
+    return () => {
+      document.removeEventListener("visibilitychange", pause);
+      window.removeEventListener("mindmeld:start-voice", stopDictation);
+      stopDictation();
+    };
+  }, []);
 
   // Browser/tab close guard while there are unsaved edits.
   useEffect(() => {

@@ -1,0 +1,2 @@
+# The bundled PWA template contains the LF-normalized HTML as a JSON string.
+scripts/install-page.html text eol=lf

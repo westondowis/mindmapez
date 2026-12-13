@@ -234,10 +234,23 @@ function AudioPane({
     };
   }, [url]);
 
-  useEffect(() => () => {
-    stopNative.current();
-    try { getExplainAudio()?.pause(); } catch { /* ignore */ }
-  }, []);
+  useEffect(() => {
+    const stop = () => {
+      autoplay.current = false;
+      stopNative.current();
+      getExplainAudio()?.pause();
+      setPlaying(false);
+    };
+    const hide = () => { if (document.hidden) stop(); };
+    window.addEventListener("mindmeld:start-voice", stop);
+    document.addEventListener("visibilitychange", hide);
+    return () => {
+      window.removeEventListener("mindmeld:start-voice", stop);
+      document.removeEventListener("visibilitychange", hide);
+      stopNative.current();
+      getExplainAudio()?.pause();
+    };
+  }, [autoplay]);
 
   const playNative = () => {
     if (!script) return;
@@ -245,7 +258,8 @@ function AudioPane({
     stopNative.current = speakNative(script, voice, { onStart: () => {}, onEnd: () => setPlaying(false), onError: () => setPlaying(false) });
   };
   const toggle = () => {
-    if (!data) return;
+    if (!data || document.hidden) return;
+    if (!playing) window.dispatchEvent(new Event("mindmeld:pause-voice"));
     if (!url || !el) {
       if (playing) {
         stopNative.current();

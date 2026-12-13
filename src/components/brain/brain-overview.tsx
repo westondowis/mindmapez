@@ -1,7 +1,6 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Line, OrbitControls, Stars, useGLTF } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
-import { VoicePanel } from "@/components/brain/voice-panel";
 import { Minus, Plus, RotateCcw, Volume2, VolumeX } from "lucide-react";
 import {
   Component,
@@ -718,6 +717,8 @@ export function BrainOverview({
   sectorStats,
   spotlightId,
   guide = false,
+  speaking,
+  voiceActive,
   onOpenSector,
   onGuidePick,
 }: {
@@ -727,6 +728,8 @@ export function BrainOverview({
   sectorStats?: SectorStats[];
   spotlightId?: string | null;
   guide?: boolean;
+  speaking: boolean;
+  voiceActive: boolean;
   onOpenSector: (id: BrainSectorId) => void;
   onEditSector: (id: BrainSectorId) => void;
   onGuidePick?: (id: BrainSectorId) => void;
@@ -739,8 +742,6 @@ export function BrainOverview({
   const labelEls = useRef<Record<string, HTMLButtonElement | null>>({});
   const [fly, setFly] = useState<BrainSectorId | null>(null);
   const [hovered, setHovered] = useState<BrainSectorId | null>(null);
-  const [speaking, setSpeaking] = useState(false);
-  const [voiceActive, setVoiceActive] = useState(false);
   // Ambient thunder on/off; read after mount so the server render and first paint agree.
   const [sfxOn, setSfxOn] = useState(true);
   const pending = useRef<BrainSectorId | null>(null);
@@ -920,7 +921,6 @@ export function BrainOverview({
         {BRAIN_BUILD}
         {reduced ? " · motion reduced" : ""}
       </button>
-      <VoicePanel onSpeaking={setSpeaking} onActiveChange={setVoiceActive} />
       {speaking ? <div className="pointer-events-none absolute inset-0 z-10 animate-pulse bg-[#6a2ca8]/15" /> : null}
       <div className="pointer-events-none absolute right-3 top-3 z-20 flex flex-row gap-2 md:right-5 md:top-1/2 md:-translate-y-1/2 md:flex-col">
         <button type="button" className="brain-ctrl pointer-events-auto" aria-label="Zoom in" onClick={() => zoomBy(0.82)}>
