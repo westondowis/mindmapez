@@ -1,4 +1,4 @@
-import { Mic, Volume2 } from "lucide-react";
+import { ChevronDown, Mic, Volume2 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -18,6 +18,7 @@ import {
   adaptivePause,
 } from "@/lib/voice";
 import { createTurnProcessor } from "@/lib/voice-ingest";
+import type { VoiceGlow } from "@/lib/voice-glow";
 import { VoiceMic } from "@/lib/voice-mic";
 import { connectRealtime } from "@/lib/voice-realtime";
 import { runVoiceTool, startRealtime, voiceCapabilities, voicePin } from "@/lib/server/voice";
@@ -123,12 +124,14 @@ const LABEL: Record<Phase, string> = {
 };
 
 export function VoicePanel({
+  glow,
   sector,
   branch,
   onNavigate,
   onSpeaking,
   onActiveChange,
 }: {
+  glow: VoiceGlow;
   sector: string | null;
   branch: string | null;
   onNavigate: (id: string) => boolean;
@@ -152,6 +155,7 @@ export function VoicePanel({
   });
   const pending =
     useQuery({ queryKey: ["reviews"], queryFn: () => listReviews() }).data?.length ?? 0;
+  const [compactReply, setCompactReply] = useState(false);
   const [open, setOpen] = useState(false);
   const [voice, setVoice] = useState<VoiceChoice>(() => {
     try {
@@ -280,6 +284,7 @@ export function VoicePanel({
               {
                 mic,
                 audio: audioEl(),
+                followRemote: (ctx, stream) => glow.followRemote(ctx, stream),
                 offer: (sdp, signal) =>
                   startRealtime({
                     data: {
@@ -337,16 +342,21 @@ export function VoicePanel({
             stopSpeech.current = () => {};
           },
           speak: (text, cb) => {
+            let stopMeter: (() => void) | undefined;
             if (!recorderMode.current && !live.current.continuous) setAudioSession("playback");
             const finish = () => {
+              stopMeter?.();
               if (live.current.open) setAudioSession("play-and-record");
               cb.onEnd();
             };
             const token = ++speakToken.current;
             const fallback = () => {
               if (token !== speakToken.current) return;
+              stopMeter?.();
               stopSpeech.current = speakNative(text, live.current.voice, {
                 onStart: cb.onStart,
+                onSentence: (chunk) => glow.sentence(chunk),
+                onWord: () => glow.word(),
                 onEnd: finish,
                 onError: cb.onEnd,
               });
@@ -364,11 +374,18 @@ export function VoicePanel({
             }).then((res) => {
               if (token !== speakToken.current) return;
               if (!res.ok) return fallback();
-              stopSpeech.current = playServerAudio(audioEl(), res.dataUrl, {
+              stopMeter = glow.followClip(audioEl(), res.dataUrl, text);
+              const stop = playServerAudio(audioEl(), res.dataUrl, {
                 onStart: cb.onStart,
                 onEnd: finish,
                 onError: fallback, // nothing was heard: speak natively instead
               });
+              // A synchronous play() failure may already have installed native speech.
+              if (audioEl().onplaying)
+                stopSpeech.current = () => {
+                  stopMeter?.();
+                  stop();
+                };
             }, fallback);
           },
         },
@@ -395,10 +412,14 @@ export function VoicePanel({
           },
           onLine: setLine,
           onReply: setReply,
-          onSpeaking: (on) => live.current.onSpeaking(on),
+          onSpeaking: (on) => {
+            glow.setPlaying(on);
+            if (mobile) setCompactReply(on);
+            live.current.onSpeaking(on);
+          },
         },
       ),
-    [turns, iosSingle, mobile, mic, qc],
+    [turns, iosSingle, mobile, mic, qc, glow],
   );
   interrupt.current = () => session.suspend();
 
@@ -555,6 +576,38 @@ export function VoicePanel({
           <br />
           Alt+C for continuous conversation
         </p>
+      </div>
+    );
+  }
+
+  // Keep the brain visible on small screens. A tap can still interrupt the
+  // reply or reveal the transcript and settings without stopping playback.
+  if (compactReply && phase === "speaking") {
+    return (
+      <div className="pointer-events-auto absolute left-3 top-10 z-40 flex max-w-[calc(100%_-_1.5rem)] items-center rounded-full border border-cyan-200/30 bg-black/80 px-1 text-white backdrop-blur-md">
+        <button
+          type="button"
+          onClick={talk}
+          className="flex min-h-11 items-center gap-2 px-2 text-xs"
+        >
+          <Volume2 className="size-4 text-cyan-200" /> {LABEL.speaking}
+        </button>
+        <button
+          type="button"
+          aria-label="Show voice controls"
+          onClick={() => setCompactReply(false)}
+          className="grid size-11 place-items-center"
+        >
+          <ChevronDown className="size-4" />
+        </button>
+        <button
+          type="button"
+          onClick={closeVoice}
+          className="size-11 text-white/70"
+          aria-label="Close"
+        >
+          ✕
+        </button>
       </div>
     );
   }

@@ -82,7 +82,13 @@ function withVoices(synth: SpeechSynthesis, cb: (voices: SpeechSynthesisVoice[])
   setTimeout(go, 1000);
 }
 
-export type SpeakCallbacks = { onStart: () => void; onEnd: () => void; onError: () => void };
+export type SpeakCallbacks = {
+  onStart: () => void;
+  onEnd: () => void;
+  onError: () => void;
+  onSentence?: (text: string) => void;
+  onWord?: () => void;
+};
 
 /**
  * Speak with the device's own voices. cancel() first (WebKit silence trap), explicit en-US default,
@@ -129,14 +135,18 @@ export function speakNative(
       u.volume = 1;
       u.rate = 1;
       u.pitch = choice === "male" ? 0.92 : 1;
-      if (i === 0) {
-        u.onstart = () => {
-          if (settled) return;
+      u.onstart = () => {
+        if (settled) return;
+        if (!started) {
           started = true;
           if (watchdog) clearTimeout(watchdog);
           cb.onStart();
-        };
-      }
+        }
+        cb.onSentence?.(chunk);
+      };
+      u.onboundary = (event) => {
+        if (!settled && event.name === "word") cb.onWord?.();
+      };
       if (i === chunks.length - 1) u.onend = () => finish(cb.onEnd);
       u.onerror = () => finish(cb.onError);
       try {

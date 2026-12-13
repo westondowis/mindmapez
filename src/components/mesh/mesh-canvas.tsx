@@ -1,3 +1,4 @@
+import { VoiceGlow } from "@/lib/voice-glow";
 import { VoicePanel } from "@/components/brain/voice-panel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -621,6 +622,7 @@ export function MeshCanvas({
   const qc = useQueryClient();
   const navigate = useNavigate();
   const saved = useRef(typeof window === "undefined" ? null : loadBrainNav());
+  const glow = useMemo(() => new VoiceGlow(), []);
   const [speaking, setSpeaking] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [sectorId, setSectorId] = useState<string | null>(
@@ -1236,6 +1238,7 @@ export function MeshCanvas({
       {/* Canvas bounds depend only on navigation level, never selection or floating card height. */}
       <div ref={frameRef} data-testid="graph-canvas-frame" className={cn("absolute inset-x-0 bottom-0 overflow-hidden", showFlow ? "top-[8.75rem] md:top-36" : "top-28")}>
       <VoicePanel
+        glow={glow}
         sector={sectorId ?? spotlightId ?? null}
         branch={branchId ?? detailBranchId ?? null}
         onSpeaking={setSpeaking}
@@ -1254,6 +1257,7 @@ export function MeshCanvas({
       />
       {!showFlow ? (
         <BrainOverview
+          glow={glow}
           speaking={speaking}
           voiceActive={voiceActive}
           concepts={graph.concepts}

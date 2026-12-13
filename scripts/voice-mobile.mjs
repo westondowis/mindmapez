@@ -29,9 +29,11 @@ const bundle = await build({
         import React from "react";
         import { createRoot } from "react-dom/client";
         import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+        import { VoiceGlow } from "./src/lib/voice-glow";
         import { VoicePanel } from "./src/components/brain/voice-panel";
+        window.glow = new VoiceGlow();
         createRoot(document.body).render(<QueryClientProvider client={new QueryClient()}>
-          <VoicePanel branch={null} sector={null} onSpeaking={v => window.speaking = v} />
+          <VoicePanel glow={window.glow} branch={null} sector={null} onSpeaking={v => window.speaking = v} />
         </QueryClientProvider>);
       `;
         if (id === mock)
@@ -129,8 +131,21 @@ try {
     await page.evaluate(() => window.say());
     await page.waitForFunction(() => window.speaking);
     assert.deepEqual(await page.evaluate(() => window.prompts), ["first part second part"]);
+    await button(/Speaking.*interrupt/).waitFor();
+    assert.ok(
+      await page.evaluate(() => {
+        window.utterance.onboundary({ name: "word" });
+        return window.glow.sample(performance.now(), false).intensity > 0.2;
+      }),
+    );
+    await button(/^Show voice controls$/).tap();
+    assert.equal(await page.getByRole("checkbox").isChecked(), true);
     await page.evaluate(() => window.say());
     assert.equal(await page.evaluate(() => window.cancels), 1);
+    assert.equal(
+      await page.evaluate(() => window.glow.sample(performance.now(), true).intensity),
+      0,
+    );
     await page.waitForFunction(() => window.prompts.length === 2 && window.speaking);
     await page.evaluate(() => window.utterance.onend());
     await button(/Listening.*stop/).waitFor();

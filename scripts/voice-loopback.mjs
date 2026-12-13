@@ -27,6 +27,8 @@ try {
       const { VoiceMic } = await import("/voice-mic.ts");
       const { VoiceSession } = await import("/voice-session.ts");
       const { connectRealtime } = await import("/voice-realtime.ts");
+      const { VoiceGlow } = await import("/voice-glow.ts");
+      const glow = new VoiceGlow();
       const peer = new RTCPeerConnection();
       const audio = new Audio();
       const events = [];
@@ -42,6 +44,7 @@ try {
               {
                 mic,
                 audio,
+                followRemote: (ctx, stream) => glow.followRemote(ctx, stream),
                 tool: async () => ({}),
                 offer: async (sdp) => {
                   const { stream } = await mic.open();
@@ -70,10 +73,11 @@ try {
           silenceMs: 500,
           iosSingle: false,
           isContinuous: () => false,
+          onSpeaking: (on) => glow.setPlaying(on),
           onPhase: (p) => events.push(p),
         },
       );
-      Object.assign(window, { audio, session, events, peer });
+      Object.assign(window, { audio, session, events, peer, glow });
       document.querySelector("button").onclick = () => session.start();
     });
     await page.click("button");
@@ -91,10 +95,13 @@ try {
         window.channel.send(JSON.stringify(data));
     });
     await page.waitForFunction(() => window.session.phase === "speaking");
+    // The fake device emits periodic tones. A muted/silent stream stays below this level.
+    await page.waitForFunction(() => window.glow.sample(performance.now(), false).intensity > 0.2);
     await page.evaluate(() =>
       window.channel.send(JSON.stringify({ type: "input_audio_buffer.speech_started" })),
     );
     await page.waitForFunction(() => window.events.includes("output_audio_buffer.clear"));
+    await page.waitForFunction(() => window.glow.sample(performance.now(), false).intensity === 0);
     const result = await page.evaluate(() => {
       const flushed = window.audio.paused && !window.audio.srcObject && window.audio.muted;
       window.session.suspend();

@@ -232,6 +232,7 @@ type Connection = {
   audio: HTMLAudioElement;
   offer: (sdp: string, signal: AbortSignal) => Promise<string | null>;
   tool: Wire["tool"];
+  followRemote?: (ctx: AudioContext, stream: MediaStream) => () => void;
 };
 
 export function connectRealtime(opts: Connection, ev: RealtimeEvents): RealtimePort {
@@ -242,6 +243,7 @@ export function connectRealtime(opts: Connection, ev: RealtimeEvents): RealtimeP
   let channel: RTCDataChannel | undefined;
   let remote: MediaStream | undefined;
   let stopMonitor: (() => void) | undefined;
+  let stopMeter: (() => void) | undefined;
   let playback = 0;
   const fail = () => {
     if (!signal.aborted) ev.fail();
@@ -307,14 +309,16 @@ export function connectRealtime(opts: Connection, ev: RealtimeEvents): RealtimeP
       if (peer.connectionState === "disconnected") disconnected = setTimeout(fail, 4000);
       if (["failed", "closed"].includes(peer.connectionState)) fail();
     };
+    const { stream, analyser, ctx } = await mic.open();
+    if (signal.aborted) return;
     peer.ontrack = (e) => {
       if (signal.aborted) return;
       remote = e.streams[0] ?? new MediaStream([e.track]);
+      stopMeter?.();
+      stopMeter = opts.followRemote?.(ctx, remote);
       e.track.onended = fail;
       play();
     };
-    const { stream, analyser } = await mic.open();
-    if (signal.aborted) return;
     timeout = setTimeout(fail, 12000);
     peer.addTrack(stream.getAudioTracks()[0], stream);
     stopMonitor = startEnergyMonitor(analyser, () => ev.continuous() && ev.isSpeaking(), ev.speech);
@@ -340,6 +344,7 @@ export function connectRealtime(opts: Connection, ev: RealtimeEvents): RealtimeP
       clearTimeout(disconnected);
       protocol.close();
       stopMonitor?.();
+      stopMeter?.();
       flush();
       channel?.close();
       pc?.close();

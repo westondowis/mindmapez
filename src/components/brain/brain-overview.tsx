@@ -1,3 +1,4 @@
+import type { VoiceGlow } from "@/lib/voice-glow";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Line, OrbitControls, Stars, useGLTF } from "@react-three/drei";
 import { Bloom, EffectComposer } from "@react-three/postprocessing";
@@ -345,6 +346,7 @@ useGLTF.preload("/brain.glb", "/draco/");
 type Pin = { sector: BrainSector; pos: THREE.Vector3; label: THREE.Vector3 };
 
 function BrainModel({
+  glow,
   sectors,
   spotlightId,
   reduced,
@@ -355,6 +357,7 @@ function BrainModel({
   onHover,
   activeId,
 }: {
+  glow: VoiceGlow;
   activeId?: string | null;
   sectors: BrainSector[];
   spotlightId?: string | null;
@@ -367,6 +370,7 @@ function BrainModel({
 }) {
   const [hover, setHover] = useState<string | null>(null);
   const gltf = useGLTF("/brain.glb", "/draco/");
+  const halo = useRef<THREE.Mesh>(null);
   const pickRoot = useRef<THREE.Group>(null);
   const { gl, camera } = useThree();
   const pickCallbacks = useRef({ onPick, onHover });
@@ -433,6 +437,9 @@ function BrainModel({
 
   const projected = useMemo(() => new THREE.Vector3(), []);
   useFrame(({ clock, camera, size: view }) => {
+    const light = glow.sample(performance.now(), reduced);
+    handle.setVoice(light.intensity, light.wave, light.prior);
+    if (halo.current) halo.current.visible = light.intensity > 0.001;
     if (!reduced) handle.tick(clock.elapsedTime);
     // Labels are plain DOM buttons (one shared overlay), positioned from the 3D
     // anchor each frame and clamped on screen, so none can drift off the edge.
@@ -615,6 +622,15 @@ function BrainModel({
     // Lifted a little so the tour card and hover panel don't cover the lower lobes.
     <group ref={pickRoot} position={[0, guide ? GUIDE_LIFT : BRAIN_LIFT, 0]}>
       <primitive object={fitted} />
+      <mesh
+        ref={halo}
+        scale={[radii.x * 1.52, radii.y * 1.53, radii.z * 1.46]}
+        material={handle.aura}
+        raycast={() => {}}
+        renderOrder={-1}
+      >
+        <sphereGeometry args={[1, 48, 32]} />
+      </mesh>
       <Quiet>
         <NetherLightning fitted={fitted} handle={handle} reduced={reduced} radii={radii} />
       </Quiet>
@@ -712,6 +728,7 @@ function CameraRig({
 }
 
 export function BrainOverview({
+  glow,
   concepts,
   sectors,
   sectorStats,
@@ -728,6 +745,7 @@ export function BrainOverview({
   sectorStats?: SectorStats[];
   spotlightId?: string | null;
   guide?: boolean;
+  glow: VoiceGlow;
   speaking: boolean;
   voiceActive: boolean;
   onOpenSector: (id: BrainSectorId) => void;
@@ -757,6 +775,7 @@ export function BrainOverview({
   // (first 3-5 s after entering the view, then every 5-25 s). Retries shortly while the tab is hidden.
   // Reduced motion keeps the strikes but softer (single dim pulse) and rarer.
   useEffect(() => {
+    if (speaking) return;
     let timer: number | undefined;
     let first = true;
     const bursts: number[] = [];
@@ -783,7 +802,7 @@ export function BrainOverview({
       if (timer !== undefined) window.clearTimeout(timer);
       bursts.forEach((t) => window.clearTimeout(t));
     };
-  }, [reduced]);
+  }, [reduced, speaking]);
 
   useEffect(() => {
     setSfxOn(readAmbientSfx());
@@ -855,6 +874,7 @@ export function BrainOverview({
         <pointLight position={[-2.2, -0.6, 1.4]} intensity={8} color="#3aa0ff" />
         <Stars radius={40} depth={20} count={reduced ? 200 : 900} factor={2} fade speed={reduced ? 0 : 0.4} />
         <BrainModel
+          glow={glow}
           sectors={sectors}
           spotlightId={spotlightId}
           reduced={reduced}
@@ -921,7 +941,6 @@ export function BrainOverview({
         {BRAIN_BUILD}
         {reduced ? " · motion reduced" : ""}
       </button>
-      {speaking ? <div className="pointer-events-none absolute inset-0 z-10 animate-pulse bg-[#6a2ca8]/15" /> : null}
       <div className="pointer-events-none absolute right-3 top-3 z-20 flex flex-row gap-2 md:right-5 md:top-1/2 md:-translate-y-1/2 md:flex-col">
         <button type="button" className="brain-ctrl pointer-events-auto" aria-label="Zoom in" onClick={() => zoomBy(0.82)}>
           <Plus className="size-4" />

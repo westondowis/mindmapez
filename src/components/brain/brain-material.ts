@@ -17,7 +17,7 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v5.62: each lightning impact rolls a dull, procedural distant thunder (Web Audio); HUD toggle, quiet during voice/media.
 // v6.1.1: auth exceptions reach /api/auth/$ (onAPIError.throw) so sign-in 500s answer JSON naming the cause.
 // v6.2.0: personal API keys (mm_live_ Bearer) + agent REST API /api/v1/* with an OpenAPI 3.1 spec.
-export const BRAIN_BUILD = "v6.5.1";
+export const BRAIN_BUILD = "v6.5.2";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;
@@ -87,6 +87,8 @@ vec3 brainBump(vec3 surfPos,vec3 surfNorm,vec2 dHdxy,float faceDirection){
 
 export type BrainMaterialHandle = {
   material: THREE.MeshStandardMaterial;
+  aura: THREE.ShaderMaterial;
+  setVoice: (intensity: number, wave: number, prior: number) => void;
   /** Advance the vein animation; call once per frame. */
   tick: (seconds: number) => void;
   /** Light up one region (centre in the brain's normalised noise space); null returns to rest. */
@@ -121,6 +123,8 @@ export function createBrainMaterial(
   });
   const uniforms = {
     uTime: { value: 0 },
+    uVoice: { value: 0 },
+    uWave: { value: new THREE.Vector2(1,1) },
     uCenter: { value: center.clone() },
     uInv: { value: invSize },
     uVein: { value: reduced ? 0.45 : 1 },
@@ -160,6 +164,8 @@ export function createBrainMaterial(
         `#include <common>
 varying vec3 vBP;
 uniform float uTime;
+uniform float uVoice;
+uniform vec2 uWave;
 uniform float uVein;
 uniform vec3 uFlashO;
 uniform float uFlashT;
@@ -209,6 +215,23 @@ normal = brainBump(-vViewPosition, normal, vec2(dFdx(hb), dFdy(hb))*2.2, faceDir
   totalEmissiveRadiance += vec3(0.36,0.14,0.78) * rim * 0.5;
   float fib = smoothstep(0.92, 0.985, ridge(wp*52.0 + warp*0.35 + 9.1)) * smoothstep(0.25, 0.9, rim);
   totalEmissiveRadiance += vec3(0.5,0.34,1.0) * fib * 1.1 * uVein;
+  // Speech illuminates recessed folds first, then travels across the branching
+  // ridges. Reuse the material's existing noise so the light sticks to the anatomy.
+  if (uVoice > 0.001) {
+    float depth = length((wp - vec3(0.0, -0.065, 0.04)) * vec3(1.12, 1.28, 0.94));
+    float inside = 1.0 - smoothstep(0.22, 0.54, depth);
+    float path = depth + 0.055 * warp.y + 0.026 * warp.x;
+    vec2 shell = 1.0 - smoothstep(0.015, 0.145, abs(path - (0.12 + uWave * 0.62)));
+    vec2 fronts = shell * smoothstep(0.0, 0.16, uWave) * (1.0 - smoothstep(0.72, 1.0, uWave));
+    float front = max(fronts.x, fronts.y);
+    float strands = 0.62 * smoothstep(0.82, 0.99, r1) + 0.38 * smoothstep(0.90, 1.0, r2);
+    float lace = (core1 + core2) * (0.38 + 0.62 * region);
+    vec3 violet = vec3(0.33, 0.055, 0.92);
+    vec3 ice = vec3(0.19, 0.84, 1.0);
+    vec3 light = mix(violet, ice, clamp(inside * 0.60 + front * 0.62 + strands * 0.28, 0.0, 1.0));
+    float glow = 0.038 + inside * 0.23 + rim * 0.44 + strands * 0.48 + front * (0.31 + 2.1 * strands);
+    totalEmissiveRadiance += uVoice * (light * glow + mix(ice, vec3(0.81,0.96,1.0),front) * lace * (1.1 + 2.4 * front));
+  }
   // Hovered sector: electric cyan-gold lightning confined to that region.
   if (uHot > 0.001) {
     float m = uHot * (1.0 - smoothstep(uHotR * 0.55, uHotR, distance(wp, uHotC)));
@@ -230,10 +253,51 @@ normal = brainBump(-vViewPosition, normal, vec2(dFdx(hb), dFdy(hb))*2.2, faceDir
 }`,
       );
   };
-  material.customProgramCacheKey = () => "brain-veins-v8";
+  material.customProgramCacheKey = () => "brain-veins-v9";
+
+  // The far side of a fitted ellipsoid forms a feathered halo behind the brain.
+  // Its depth test lets the real cortex silhouette mask the glow as the view rotates.
+  const aura = new THREE.ShaderMaterial({
+    uniforms: { uVoice: uniforms.uVoice },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.BackSide,
+    vertexShader: /* glsl */ `
+      varying vec3 vLocal;
+      varying vec3 vEye;
+      varying vec3 vNormal;
+      uniform float uVoice;
+      void main() {
+        vLocal = position;
+        vec4 view = modelViewMatrix * vec4(position * (1.0 + 0.075 * uVoice), 1.0);
+        vEye = -view.xyz;
+        vNormal = normalMatrix * normal;
+        gl_Position = projectionMatrix * view;
+      }`,
+    fragmentShader: /* glsl */ `
+      varying vec3 vLocal;
+      varying vec3 vEye;
+      varying vec3 vNormal;
+      uniform float uVoice;
+      void main() {
+        float facing = max(0.0, -dot(normalize(vEye), normalize(vNormal)));
+        float falloff = pow(facing, 7.0);
+        vec3 color = mix(vec3(0.24,0.025,0.85),vec3(0.045,0.42,0.94),
+                         smoothstep(-0.4,0.85,vLocal.y + 0.55*vLocal.z));
+        gl_FragColor = vec4(color, uVoice * falloff * 0.76);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
 
   return {
     material,
+    aura,
+    setVoice: (intensity, wave, prior) => {
+      uniforms.uVoice.value = intensity;
+      uniforms.uWave.value.set(wave, prior);
+    },
     setHot: (centre, radius = 0.2) => {
       hotTarget = centre ? 1 : 0;
       pulseTarget = centre ? HOT_ACTIVE.pulse : HOT_REST.pulse;
@@ -272,6 +336,6 @@ normal = brainBump(-vViewPosition, normal, vec2(dFdx(hb), dFdy(hb))*2.2, faceDir
       }
       uniforms.uFlashT.value = (seconds - flashStart) / 1.1;
     },
-    dispose: () => material.dispose(),
+    dispose: () => { material.dispose(); aura.dispose(); },
   };
 }
