@@ -1,5 +1,6 @@
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import { useId, useSyncExternalStore } from "react";
+import * as Popover from "@radix-ui/react-popover";
+import { useId, useState, useSyncExternalStore } from "react";
 import { ChevronDown, ChevronRight, SquarePen, X } from "lucide-react";
 import { CONCEPT_ICONS } from "@/lib/concept-icons";
 import { KIND_COLOR } from "@/lib/kind-styles";
@@ -88,8 +89,8 @@ export function SectorHubNode({ data }: NodeProps) {
           d.selected ? "border-highlight" : "border-primary/40",
         )}
       >
-        <span className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground">{d.kicker}</span>
-        <span className="font-display text-sm text-foreground">{d.label}</span>
+        <span title={d.kicker} className="line-clamp-2 w-full text-[10px] uppercase tracking-[0.12em] text-muted-foreground">{d.kicker}</span>
+        <span title={d.label} className="line-clamp-2 w-full font-display text-sm text-foreground">{d.label}</span>
       </div>
     </div>
   );
@@ -131,7 +132,7 @@ export function ConceptNode({ data }: NodeProps) {
         {d.emoji ? <EmojiGlyph value={d.emoji} className="text-2xl leading-none" /> : Icon ? <Icon className="size-6" /> : null}
       </div>
       <div className="mt-2 h-9 w-28 text-center">
-        <div className="truncate text-xs font-medium text-foreground">{d.name}</div>
+        <div title={d.name} className="truncate text-xs font-medium text-foreground">{d.name}</div>
         <div className="text-[10px] tabular-nums text-muted-foreground">
           {typeof d.childCount === "number" && d.childCount > 0 ? (
             <span className="inline-flex items-center gap-0.5">
@@ -372,68 +373,27 @@ function RoutedSynapse({ route, ringCenter, glow }: { route: MemoryRoute; ringCe
   );
 }
 
-export function MemoryNode({ id, data }: NodeProps) {
-  const d = data as MemoryNodeData;
-  const color = d.color ? nodeColorCss(d.color) : KIND_COLOR[d.kind];
+function MemoryActions({id,d}: {id: string; d: MemoryNodeData}) {
+  const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
   const stop = (event: React.SyntheticEvent) => {
     event.stopPropagation();
   };
-  if (d.route && d.ringCenter) {
-    const { somaX, somaY } = MEMORY_BOX;
-    return (
-      <div
-        className={cn("relative rounded-lg", d.dimmed && "opacity-20", d.synapse && "synapse-node", d.focused && "ring-2 ring-highlight ring-offset-4 ring-offset-background")}
-        style={{ width: MEMORY_BOX.w, height: MEMORY_BOX.h }}
-      >
-        <Handle type="target" position={Position.Left} style={{ left: somaX, top: somaY, opacity: 0 }} />
-        <Handle type="source" position={Position.Right} style={{ left: somaX, top: somaY, opacity: 0 }} />
-        <RoutedSynapse route={d.route} ringCenter={d.ringCenter} glow={d.glow || d.recent || true} />
-        {d.emoji ? (
-          <span className="absolute text-[10px] leading-none" style={{ left: somaX - 5, top: somaY - 5, color }}>
-            <EmojiGlyph value={d.emoji} />
-          </span>
-        ) : null}
-        <div className={cn("absolute rounded-full", d.recent && "animate-node-pulse")} style={{ left: somaX - 16, top: somaY - 16, width: 32, height: 32 }} />
-        {d.expanded ? (
-          <div className="nodrag nopan absolute z-10 w-[min(72vw,240px)] -translate-x-1/2 rounded-xl border border-border bg-background/95 p-2.5 text-left shadow-soft" style={{ left: somaX, top: somaY + 40 }}>
-            <div className="flex items-start gap-1">
-              <p className="min-w-0 flex-1 text-sm leading-snug text-foreground">{d.title}</p>
-              <ExplainButton targetType="memory" targetId={id} title={d.title} iconOnly label="Explain" className="shrink-0" />
-              <button type="button" className="grid size-9 shrink-0 place-items-center rounded-md text-foreground hover:bg-secondary" aria-label="Edit memory" onPointerDown={stop} onClick={(event) => { stop(event); d.onEdit?.(); }}>
-                <SquarePen className="size-4" />
-              </button>
-              <button type="button" className="grid size-9 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary hover:text-foreground" aria-label="Hide memory" onPointerDown={stop} onClick={(event) => { stop(event); d.onDismiss?.(); }}>
-                <X className="size-4" />
-              </button>
-            </div>
-          </div>
-        ) : null}
-        {/* title beside the soma, on the side away from the branch so it never crosses the axon */}
-        <p
-          className={cn("absolute max-w-[7.5rem] truncate text-xs", d.cluster ? "font-medium text-primary" : "text-foreground/80")}
-          style={{ left: somaX, top: somaY + 17, transform: "translateX(-50%)" }}
-          aria-label={d.cluster ? `${d.cluster.count} more memories on this branch. Open the list.` : undefined}
-        >
-          {d.title}
-        </p>
-      </div>
-    );
-  }
   return (
-    <div className={cn("relative flex h-[67px] flex-col items-center rounded-lg", d.dimmed && "opacity-20", d.synapse && "synapse-node", d.focused && "ring-2 ring-highlight ring-offset-4 ring-offset-background")}
-      style={{ width: Math.max(120, synapseLayout(d.contentLength).width * 0.78) }}>
-      <Handle type="target" position={Position.Left} />
-      <Handle type="source" position={Position.Right} />
-      <div className={cn("relative", d.recent && "animate-node-pulse")}>
-        <SynapseMark glow={d.glow || d.recent || true} chars={d.contentLength} />
-        {d.emoji ? (
-          <span className="absolute left-[18px] top-[16px] text-[11px] leading-none" style={{ color }}>
-            <EmojiGlyph value={d.emoji} />
-          </span>
-        ) : null}
-      </div>
-      {d.expanded ? (
-        <div className="nodrag nopan absolute left-1/2 top-full z-10 mt-2 w-[min(72vw,240px)] -translate-x-1/2 rounded-xl border border-border bg-background/95 p-2.5 text-left shadow-soft">
+    <Popover.Root open onOpenChange={open => { if (!open) d.onDismiss?.(); }}>
+      <Popover.Anchor asChild><span ref={setAnchor} className="absolute inset-0 pointer-events-none" /></Popover.Anchor>
+      <Popover.Portal>
+        <Popover.Content
+          aria-label="Memory actions"
+          className="nodrag nopan z-40 w-[min(82vw,18rem)] max-h-[var(--radix-popover-content-available-height)] overflow-y-auto rounded-xl border border-border bg-background p-2.5 shadow-soft"
+          collisionBoundary={anchor?.closest(".mesh-screen")}
+          collisionPadding={8}
+          sideOffset={6}
+          updatePositionStrategy="always"
+          onOpenAutoFocus={event => event.preventDefault()}
+          onEscapeKeyDown={event => {event.preventDefault(); d.onDismiss?.();}}
+          onClick={stop}
+          onPointerDown={stop}
+        >
           <div className="flex items-start gap-1">
             <p className="min-w-0 flex-1 text-sm leading-snug text-foreground">{d.title}</p>
             <ExplainButton targetType="memory" targetId={id} title={d.title} iconOnly label="Explain" className="shrink-0" />
@@ -462,8 +422,57 @@ export function MemoryNode({ id, data }: NodeProps) {
               <X className="size-4" />
             </button>
           </div>
-        </div>
-      ) : null}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+export function MemoryNode({ id, data }: NodeProps) {
+  const d = data as MemoryNodeData;
+  const color = d.color ? nodeColorCss(d.color) : KIND_COLOR[d.kind];
+  if (d.route && d.ringCenter) {
+    const { somaX, somaY } = MEMORY_BOX;
+    return (
+      <div
+        className={cn("relative rounded-lg", d.dimmed && "opacity-20", d.synapse && "synapse-node", d.focused && "ring-2 ring-highlight ring-offset-4 ring-offset-background")}
+        style={{ width: MEMORY_BOX.w, height: MEMORY_BOX.h }}
+      >
+        <Handle type="target" position={Position.Left} style={{ left: somaX, top: somaY, opacity: 0 }} />
+        <Handle type="source" position={Position.Right} style={{ left: somaX, top: somaY, opacity: 0 }} />
+        <RoutedSynapse route={d.route} ringCenter={d.ringCenter} glow={d.glow || d.recent || true} />
+        {d.emoji ? (
+          <span className="absolute text-[10px] leading-none" style={{ left: somaX - 5, top: somaY - 5, color }}>
+            <EmojiGlyph value={d.emoji} />
+          </span>
+        ) : null}
+        <div className={cn("absolute rounded-full", d.recent && "animate-node-pulse")} style={{ left: somaX - 16, top: somaY - 16, width: 32, height: 32 }} />
+        {d.expanded ? <MemoryActions id={id} d={d} /> : null}
+        {/* title beside the soma, on the side away from the branch so it never crosses the axon */}
+        <p
+          className={cn("absolute max-w-[7.5rem] truncate text-xs", d.cluster ? "font-medium text-primary" : "text-foreground/80")}
+          style={{ left: somaX, top: somaY + 17, transform: "translateX(-50%)" }}
+          aria-label={d.cluster ? `${d.cluster.count} more memories on this branch. Open the list.` : undefined}
+        >
+          {d.title}
+        </p>
+      </div>
+    );
+  }
+  return (
+    <div className={cn("relative flex h-[67px] flex-col items-center rounded-lg", d.dimmed && "opacity-20", d.synapse && "synapse-node", d.focused && "ring-2 ring-highlight ring-offset-4 ring-offset-background")}
+      style={{ width: Math.max(120, synapseLayout(d.contentLength).width * 0.78) }}>
+      <Handle type="target" position={Position.Left} />
+      <Handle type="source" position={Position.Right} />
+      <div className={cn("relative", d.recent && "animate-node-pulse")}>
+        <SynapseMark glow={d.glow || d.recent || true} chars={d.contentLength} />
+        {d.emoji ? (
+          <span className="absolute left-[18px] top-[16px] text-[11px] leading-none" style={{ color }}>
+            <EmojiGlyph value={d.emoji} />
+          </span>
+        ) : null}
+      </div>
+      {d.expanded ? <MemoryActions id={id} d={d} /> : null}
       <p className="mt-1 max-w-[7.5rem] truncate text-center text-xs text-foreground/80">{d.title}</p>
     </div>
   );

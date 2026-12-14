@@ -158,7 +158,7 @@ export function BlackHoleReturnPortal({ data }: NodeProps) {
       <div className="-mt-5 text-center" style={{ perspective: 320 }}>
         <div className="text-[9px] font-medium uppercase tracking-[0.34em] text-white/55">{d.eyebrow ?? "Return portal"}</div>
         <div
-          className="mt-0.5 max-w-[190px] font-display text-[15px] font-semibold leading-tight text-white"
+          className="mt-0.5 line-clamp-2 max-w-[188px] font-display text-[15px] font-semibold leading-tight text-white"
           style={{
             transform: "rotateX(16deg)",
             textShadow: "0 1px 0 #7c3aed, 0 2px 0 #6d28d9, 0 3px 0 #4c1d95, 0 5px 10px rgba(56,189,248,0.55), 0 0 18px rgba(168,85,247,0.6)",

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
 import { chromium } from "playwright";
 import { checkedOutputPath, checkedUrl } from "./browser-guard.mjs";
@@ -15,6 +16,8 @@ import {
   bodyTextPrefix,
   derivedPaths,
   exitCodeFor,
+  measureLayout,
+  layoutErrors,
   normalizeBodyText,
   normalizedBodyTextHash,
   parseSmokeArgs,
@@ -27,10 +30,11 @@ if (args.error) {
 }
 
 const url = checkedUrl(args.url);
-const outPng = checkedOutputPath(args.outPng, ["/workspace"]);
+const outputDirs = [fileURLToPath(new URL("../", import.meta.url))];
+const outPng = checkedOutputPath(args.outPng, outputDirs);
 const derived = derivedPaths(outPng);
-const mobilePng = checkedOutputPath(derived.mobilePng, ["/workspace"]);
-const outJson = checkedOutputPath(derived.verdictJson, ["/workspace"], "verdict JSON");
+const mobilePng = checkedOutputPath(derived.mobilePng, outputDirs);
+const outJson = checkedOutputPath(derived.verdictJson, outputDirs, "verdict JSON");
 
 const MAX_BASELINE_BYTES = 1024 * 1024;
 const baselineRequested = Boolean(args.baseline);
@@ -38,7 +42,7 @@ let baselinePath = null;
 let baselineResolveError = null;
 if (baselineRequested) {
   try {
-    baselinePath = checkedOutputPath(realpathSync(args.baseline), ["/workspace"], "baseline");
+    baselinePath = checkedOutputPath(realpathSync(args.baseline), outputDirs, "baseline");
   } catch (err) {
     baselineResolveError = err?.code ?? "unresolvable path";
   }
@@ -63,7 +67,7 @@ const timeoutMs = Number(process.env.BROWSER_SMOKE_TIMEOUT_MS || 45000);
 
 const VIEWPORTS = [
   { name: "desktop", width: 1280, height: 800, screenshot: outPng },
-  { name: "mobile", width: 390, height: 844, screenshot: mobilePng },
+  { name: "mobile", width: 375, height: 812, screenshot: mobilePng },
 ];
 
 mkdirSync(dirname(outPng), { recursive: true });
@@ -92,6 +96,7 @@ let browser = null;
 try {
   browser = await chromium.launch({
     headless: true,
+    channel: process.env.CHROME_CHANNEL || undefined,
     args: ["--no-sandbox", "--disable-dev-shm-usage"],
   });
 
@@ -109,6 +114,9 @@ try {
     // networkidle never settles and would burn the whole timeout.
     const resp = await page.goto(url, { waitUntil: "domcontentloaded", timeout: timeoutMs });
     const status = resp?.status() ?? 0;
+    if (new URL(url).pathname === "/") {
+      await page.locator('[data-testid="graph-canvas-frame"], main form, main h1').first().waitFor({timeout:12000}).catch(() => {});
+    }
     await page.waitForTimeout(1000);
 
     const title = await page.title();
@@ -121,6 +129,7 @@ try {
       const el = document.documentElement;
       return el.scrollWidth > el.clientWidth + 1;
     });
+    const layout = await page.evaluate(measureLayout);
     await page.screenshot({ path: vp.screenshot, fullPage: false });
     await page.close();
 
@@ -134,6 +143,7 @@ try {
       bodyTextHash: normalizedBodyTextHash(bodyText),
       bodyTextPrefix: bodyTextPrefix(bodyText),
       horizontalOverflow,
+      layoutErrors: layoutErrors(layout),
       consoleErrors: errors.consoleErrors,
       pageErrors: errors.pageErrors,
       screenshot: vp.screenshot,

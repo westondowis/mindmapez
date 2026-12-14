@@ -217,6 +217,8 @@ export function SectorDock({
               left: pos.left,
               bottom: pos.bottom,
               width: pos.width,
+              maxHeight: `calc(100% - ${pos.bottom + 8}px)`,
+              overflowY: "auto",
               transformOrigin: `${pos.notch}px 100%`,
               "--accent": accent,
             } as CSSProperties
@@ -263,7 +265,7 @@ export function SectorDock({
 
       <div
         ref={dockRef}
-        className={`above-bottom-nav pointer-events-none absolute left-2 z-20 md:inset-x-auto md:bottom-3 md:left-1/2 md:w-[min(100%-12rem,58rem)] md:-translate-x-1/2 ${
+        className={`pointer-events-none absolute bottom-0 left-2 z-20 md:inset-x-auto md:left-1/2 md:w-[min(calc(100%_-_12rem),58rem)] md:-translate-x-1/2 ${
           clearFab ? "right-[4.75rem]" : "right-2"
         }`}
       >

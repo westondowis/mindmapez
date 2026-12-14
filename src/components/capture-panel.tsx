@@ -569,7 +569,7 @@ export function CapturePanel({
           want to capture it.
         </p>
       ) : null}
-      <div className="flex flex-wrap gap-1 rounded-xl border border-border bg-card/70 p-1">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.25rem),1fr))] gap-1 rounded-xl border border-border bg-card/70 p-1">
         {MODES.map((m) => {
           const Icon = m.icon;
           return (
@@ -578,7 +578,7 @@ export function CapturePanel({
               type="button"
               onClick={() => setMode(m.id)}
               className={cn(
-                "flex flex-1 items-center justify-center gap-1.5 rounded-lg px-2 py-2.5 text-xs",
+                "flex min-h-11 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-1 py-2.5 text-xs",
                 mode === m.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground",
               )}
             >

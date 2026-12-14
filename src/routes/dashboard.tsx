@@ -82,8 +82,8 @@ function DashboardPage() {
               />
             </div>
 
-            <div className="mt-8 grid gap-6 lg:grid-cols-2">
-              <section className="rounded-xl border border-border bg-card p-5">
+            <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <section className="min-w-0 rounded-xl border border-border bg-card p-5">
                 <h2 className="font-display text-xl">Most active topics</h2>
                 <ul className="mt-4 space-y-3">
                   {d.topTopics.map((t) => (
@@ -93,7 +93,7 @@ function DashboardPage() {
                   ))}
                 </ul>
               </section>
-              <section className="rounded-xl border border-border bg-card p-5">
+              <section className="min-w-0 rounded-xl border border-border bg-card p-5">
                 <h2 className="font-display text-xl">Fastest growing</h2>
                 <ul className="mt-4 space-y-3">
                   {d.growingConcepts.length ? (
@@ -107,7 +107,7 @@ function DashboardPage() {
                   )}
                 </ul>
               </section>
-              <section className="rounded-xl border border-border bg-card p-5">
+              <section className="min-w-0 rounded-xl border border-border bg-card p-5">
                 <h2 className="font-display text-xl">Top emotions</h2>
                 <ul className="mt-4 space-y-3">
                   {d.topEmotions.map((t) => (
@@ -118,7 +118,7 @@ function DashboardPage() {
                   ))}
                 </ul>
               </section>
-              <section className="rounded-xl border border-border bg-card p-5">
+              <section className="min-w-0 rounded-xl border border-border bg-card p-5">
                 <h2 className="font-display text-xl">Suggested connections</h2>
                 <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
                   When two memories share the same branch or tag, they appear here for you to accept or dismiss.
@@ -132,11 +132,11 @@ function DashboardPage() {
                         className="rounded-lg border border-border bg-background/50 p-3"
                       >
                         <div className="flex flex-col gap-1 text-sm">
-                          <p className="break-words font-medium leading-snug text-foreground">{s.a.label}</p>
+                          <p className="[overflow-wrap:anywhere] font-medium leading-snug text-foreground">{s.a.label}</p>
                           <p className="text-[11px] uppercase tracking-[0.16em] text-muted-foreground" aria-hidden>
                             ↕ with
                           </p>
-                          <p className="break-words font-medium leading-snug text-foreground">{s.b.label}</p>
+                          <p className="[overflow-wrap:anywhere] font-medium leading-snug text-foreground">{s.b.label}</p>
                         </div>
                         {s.shared.length ? (
                           <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Shared branches">

@@ -52,10 +52,21 @@ describe("CSS padding formula", () => {
   it("is a single calc of the nav variable, the safe-area inset, and the gap", () => {
     assert.equal(
       CONTENT_BOTTOM_PADDING,
-      `calc(var(${BOTTOM_NAV_CSS_VAR}, 0px) + env(safe-area-inset-bottom, 0px) + ${BOTTOM_CHROME_GAP})`,
+      `calc(var(${BOTTOM_NAV_CSS_VAR}, 0px) + var(--safe-bottom, 0px) + ${BOTTOM_CHROME_GAP})`,
     );
     assert.equal(ABOVE_BOTTOM_NAV, CONTENT_BOTTOM_PADDING);
-    assert.equal(CLEAR_BOTTOM_NAV, `calc(var(${BOTTOM_NAV_CSS_VAR}, 0px) + env(safe-area-inset-bottom, 0px))`);
+    assert.equal(CLEAR_BOTTOM_NAV, `calc(var(${BOTTOM_NAV_CSS_VAR}, 0px) + var(--safe-bottom, 0px))`);
     assert.equal(BOTTOM_NAV_FALLBACK, "4rem");
   });
+});
+
+describe("measured tab clearance across device layouts", () => {
+  for (const [width, inset, bar] of [[320,0,64],[375,34,64],[390,34,72],[430,24,64],[768,20,0],[1280,0,0]]) {
+    it(`reserves the measured bar, inset once, and the control gap at ${width}px`, () => {
+      const height = bar + inset;
+      const value = bottomNavCssValue({ display: bar ? "grid" : "none", height, paddingBottom: inset });
+      assert.equal(value, `${bar}px`);
+      assert.equal(contentBottomPaddingPx(parseFloat(value),inset), height + 12);
+    });
+  }
 });

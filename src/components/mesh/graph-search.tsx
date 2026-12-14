@@ -96,10 +96,10 @@ export function GraphSearchPanel({ graph, onPick }: { graph: GraphPayload; onPic
 export function GraphSearchDialog({ graph, onPick }: { graph: GraphPayload; onPick: (target: SearchTarget) => void }) {
   const [open, setOpen] = useState(false);
   return <Dialog.Root open={open} onOpenChange={setOpen}>
-    <Dialog.Trigger asChild><Button type="button" size="sm" variant="outline" className="pointer-events-auto shrink-0"><Search className="size-4" />Search</Button></Dialog.Trigger>
+    <Dialog.Trigger asChild><Button type="button" size="sm" variant="outline" className="pointer-events-auto min-h-10 shrink-0 gap-1 px-2 sm:px-3"><Search className="size-4" />Search</Button></Dialog.Trigger>
     <Dialog.Portal>
       <Dialog.Overlay className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm" />
-      <Dialog.Content className="fixed left-1/2 top-1/2 z-50 max-h-[90dvh] w-[min(94vw,44rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-background p-4 shadow-soft sm:p-6">
+      <Dialog.Content className="fixed left-1/2 top-[var(--visible-center)] z-50 max-h-[var(--dialog-height)] w-[min(94vw,44rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-2xl border border-border bg-background p-4 shadow-soft sm:p-6">
         <div className="mb-2 flex items-center justify-between gap-2">
           <Dialog.Title className="font-display text-xl">Search your whole graph</Dialog.Title>
           <Dialog.Close asChild><Button type="button" size="icon" variant="ghost" aria-label="Close graph search"><X className="size-4" /></Button></Dialog.Close>

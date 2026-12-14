@@ -452,7 +452,7 @@ function BrainModel({
       projected.copy(label);
       projected.y += lift;
       projected.project(camera);
-      if (projected.z > 1) {
+      if (projected.z > 1 || view.height < 245) {
         el.style.opacity = "0";
         el.style.pointerEvents = "none";
         continue;
@@ -466,8 +466,15 @@ function BrainModel({
         hh: el.offsetHeight / 2 + 7,
       });
     }
+    // Keep pins inside the space between the toolbar and dock on every
+    // relaxation pass. A final clamp alone can pile pins up along an edge.
+    const bound = (t: Slot) => {
+      t.x = THREE.MathUtils.clamp(t.x, t.hw, view.width - t.hw);
+      t.y = THREE.MathUtils.clamp(t.y, 56 + t.hh, view.height - 62 - t.hh);
+    };
     // 2D relaxation: push overlapping labels apart along the axis of least overlap.
     for (let pass = 0; pass < 10; pass++) {
+      slots.forEach(bound);
       for (let i = 0; i < slots.length; i++) {
         for (let j = i + 1; j < slots.length; j++) {
           const a = slots[i]!;
@@ -488,8 +495,8 @@ function BrainModel({
       }
     }
     for (const t of slots) {
-      const x = THREE.MathUtils.clamp(t.x, t.hw, view.width - t.hw);
-      const y = THREE.MathUtils.clamp(t.y, t.hh, view.height - t.hh);
+      bound(t);
+      const { x, y } = t;
       // Scale lives in the same inline transform, otherwise it would overwrite the hover scale.
       const k = t.el.dataset.hot === "1" ? 1.08 : 1;
       t.el.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%) scale(${k})`;
@@ -921,7 +928,7 @@ export function BrainOverview({
               onPointerLeave={() => setHovered(null)}
               data-hot={hot ? "1" : "0"}
               style={{ opacity: 0, pointerEvents: "none" }}
-              className={`pointer-events-auto absolute left-0 top-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm transition-[box-shadow,background-color,border-color] duration-200 sm:px-2.5 sm:py-1 sm:text-[11px] ${
+              className={`pointer-events-auto absolute left-0 top-0 max-w-[43%] truncate rounded-full border px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm transition-[box-shadow,background-color,border-color] duration-200 sm:px-2.5 sm:py-1 sm:text-[11px] ${
                 hot
                   ? "z-20 border-2 border-cyan-200 bg-black/85 shadow-[0_0_24px_6px_rgba(34,211,238,0.8),0_0_8px_2px_rgba(250,204,21,0.6)]"
                   : "border-violet-400/45 bg-black/65 shadow-[0_0_14px_rgba(168,85,247,0.4)]"
@@ -935,13 +942,13 @@ export function BrainOverview({
       <button
         type="button"
         onClick={() => window.dispatchEvent(new Event("mindmeld:strike"))}
-        className="pointer-events-auto absolute left-3 top-2 z-10 min-h-8 text-[10px] tracking-wide text-white/35"
+        className="pointer-events-auto absolute left-2 top-3 z-10 min-h-8 max-w-[calc(100%_-_14rem)] truncate md:max-w-none text-[10px] tracking-wide text-white/35"
         aria-label={`Build ${BRAIN_BUILD}. Tap to trigger a lightning strike.`}
       >
         {BRAIN_BUILD}
         {reduced ? " · motion reduced" : ""}
       </button>
-      <div className="pointer-events-none absolute right-3 top-3 z-20 flex flex-row gap-2 md:right-5 md:top-1/2 md:-translate-y-1/2 md:flex-col">
+      <div className="pointer-events-none absolute right-2 top-2 z-20 flex flex-row gap-1.5">
         <button type="button" className="brain-ctrl pointer-events-auto" aria-label="Zoom in" onClick={() => zoomBy(0.82)}>
           <Plus className="size-4" />
         </button>

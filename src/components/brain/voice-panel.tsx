@@ -558,24 +558,22 @@ export function VoicePanel({
 
   if (!open) {
     return (
-      <div className="pointer-events-auto absolute left-3 top-10 z-40">
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         <button
           type="button"
           onClick={openVoice}
-          className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-3 py-1.5 text-xs text-white"
+          data-testid="voice-trigger"
+          title="Alt+V to launch voice mode"
+          className="flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-3 py-1.5 text-xs text-white"
         >
-          <Mic className="size-3.5" /> {capabilities?.realtime ? "AI Voice" : "Voice"}
+          <Mic className="size-3.5" /> {capabilities?.realtime ? "AI Voice Mode" : "Voice Mode"}
         </button>
         {capabilities?.realtime && (
-          <p className="max-w-44 rounded bg-black/70 p-1 text-[10px] text-white/80">
+          <p className="min-w-24 max-w-52 flex-1 rounded bg-black/70 p-1 text-[10px] text-white/80">
             Sends audio and allowed context to OpenAI
           </p>
         )}
-        <p className="mt-1 hidden text-[10px] leading-tight text-white/45 sm:block">
-          Alt+V to launch voice mode
-          <br />
-          Alt+C for continuous conversation
-        </p>
+
       </div>
     );
   }
@@ -584,7 +582,7 @@ export function VoicePanel({
   // reply or reveal the transcript and settings without stopping playback.
   if (compactReply && phase === "speaking") {
     return (
-      <div className="pointer-events-auto absolute left-3 top-10 z-40 flex max-w-[calc(100%_-_1.5rem)] items-center rounded-full border border-cyan-200/30 bg-black/80 px-1 text-white backdrop-blur-md">
+      <div className="flex max-w-full items-center rounded-full border border-cyan-200/30 bg-black/80 px-1 text-white backdrop-blur-md">
         <button
           type="button"
           onClick={talk}
@@ -615,7 +613,7 @@ export function VoicePanel({
   const busy =
     capabilityQuery.isPending || (phase === "thinking" && engine === "fallback" && !continuous);
   return (
-    <div className="pointer-events-auto absolute left-3 top-10 z-40 max-h-[90%] w-[min(calc(100%_-_1.5rem),18rem)] overflow-y-auto rounded-2xl border border-[#6a2ca8]/40 bg-black/80 p-3 text-white backdrop-blur-md">
+    <div data-testid="voice-controls" className="min-w-0 w-full max-w-lg rounded-2xl border border-[#6a2ca8]/40 bg-black/80 p-3 text-white backdrop-blur-md">
       <div className="flex items-center justify-between">
         <p className="text-xs uppercase tracking-[0.14em] text-[#c9b6ff]">
           Voice ·{" "}

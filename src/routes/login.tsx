@@ -95,7 +95,7 @@ function Login() {
   }
 
   return (
-    <main className="mesh-field relative grid min-h-dvh place-items-center px-4 py-10">
+    <main className="mesh-field relative grid min-h-dvh place-items-center px-4 pt-[calc(2.5rem+var(--safe-top))] pb-[calc(2.5rem+var(--safe-bottom))]">
       <div className="dot-grid pointer-events-none absolute inset-0" />
       <div className="relative w-full max-w-sm">
         <div className="mb-8 flex flex-col items-center text-center">

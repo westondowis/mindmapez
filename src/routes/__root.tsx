@@ -77,7 +77,7 @@ function RootDocument() {
               <GithubSyncHost />
               <Outlet />
               <ExplainHost />
-              <Toaster theme="dark" position="bottom-center" offset="var(--content-bottom-pad)" richColors={false} />
+              <Toaster theme="dark" position="bottom-center" offset="var(--toast-bottom)" mobileOffset={{ bottom: "var(--toast-bottom)" }} richColors={false} />
             </AccountPersistHost>
           </AuthProvider>
         </QueryClientProvider>

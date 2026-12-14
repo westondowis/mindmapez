@@ -96,13 +96,13 @@ export function RecordDock({
 
   return (
     <div className={cn(
-      "above-bottom-nav absolute left-16 right-2 z-20 flex flex-col rounded-xl border border-border bg-background/95 shadow-soft backdrop-blur-md md:inset-x-auto md:left-1/2 md:right-auto md:w-[min(100%-1rem,26rem)] md:-translate-x-1/2 md:bottom-6",
-      open ? "max-h-[min(42dvh,20rem)]" : "max-h-12",
+      "relative z-20 flex min-w-0 flex-1 max-w-md flex-col rounded-xl border border-border bg-background/95 shadow-soft backdrop-blur-md",
+      open ? "max-h-[min(45dvh,20rem)] overflow-y-auto" : "max-h-12",
     )}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex h-12 w-full items-center justify-between gap-2 px-3 text-left"
+        className="flex h-11 w-full shrink-0 items-center justify-between gap-2 px-3 text-left"
         aria-expanded={open}
       >
         <span className="min-w-0">
@@ -112,7 +112,7 @@ export function RecordDock({
         <ChevronUp className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-180")} />
       </button>
       {open ? (
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-3 pb-3">
+      <div className="flex shrink-0 flex-col px-3 pb-3">
       <p className="sr-only">{pathLabel}</p>
 
       <div className="mt-2 flex gap-1.5 overflow-x-auto pb-1" role="tablist" aria-label="Memories on this branch">

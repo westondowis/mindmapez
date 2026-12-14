@@ -107,9 +107,9 @@ function ExplainSheet({ req }: { req: ExplainRequest }) {
   };
 
   return (
-    <div className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label={`Explain ${req.title}`} onPointerDown={(e) => e.stopPropagation()}>
+    <div className="mesh-screen fixed z-[70]" role="dialog" aria-modal="true" aria-label={`Explain ${req.title}`} onPointerDown={(e) => e.stopPropagation()}>
       <button type="button" aria-label="Close" className="absolute inset-0 bg-black/55" onClick={closeExplain} />
-      <div className="clear-bottom-nav absolute inset-x-0 flex max-h-[min(85dvh,44rem)] flex-col rounded-t-2xl border border-border bg-background/97 shadow-soft backdrop-blur-md md:inset-y-0 md:bottom-0 md:left-auto md:right-0 md:max-h-none md:w-[26rem] md:rounded-none md:border-y-0 md:border-r-0">
+      <div className="clear-bottom-nav absolute inset-x-0 flex max-h-[min(100%,44rem)] flex-col rounded-t-2xl border border-border bg-background/97 shadow-soft backdrop-blur-md md:inset-y-0 md:bottom-0 md:left-auto md:right-0 md:max-h-none md:w-[26rem] md:rounded-none md:border-y-0 md:border-r-0">
         <div className="flex items-start justify-between gap-2 border-b border-border px-4 py-3">
           <div className="min-w-0">
             <span className="rounded-full bg-secondary px-2 py-0.5 text-[10px] uppercase tracking-wide text-primary">{req.targetType === "branch" ? "Branch" : "Memory"}</span>

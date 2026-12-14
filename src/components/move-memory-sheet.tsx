@@ -75,8 +75,8 @@ function MoveMemoryDialog({ memoryId, currentIds, onClose }: { memoryId: string;
   const row = "flex w-full min-h-11 items-center gap-2 rounded-lg px-3 text-left text-sm hover:bg-secondary";
 
   const dialog = (
-    <div className="fixed inset-0 z-[2000] flex items-end justify-center bg-black/60 sm:items-center" role="dialog" aria-label="Move memory" data-testid="memory-move-dialog">
-      <div className="flex max-h-[85dvh] min-h-0 w-full max-w-lg flex-col rounded-t-2xl border border-border bg-background pb-[env(safe-area-inset-bottom)] sm:rounded-2xl">
+    <div className="mesh-screen fixed z-[2000] flex items-end justify-center bg-black/60 sm:items-center" role="dialog" aria-label="Move memory" data-testid="memory-move-dialog">
+      <div className="flex max-h-full min-h-0 w-full max-w-lg flex-col rounded-t-2xl border border-border bg-background sm:rounded-2xl">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <h3 className="font-display text-lg">Move memory</h3>
           <button type="button" onClick={onClose} className="flex size-11 items-center justify-center text-muted-foreground" aria-label="Close">

@@ -144,7 +144,7 @@ function TagsPage() {
       data-tier-zone={tier}
       aria-label={`${tier === "primary" ? "Primary" : "Secondary"} tags`}
       className={cn(
-        "min-h-32 rounded-xl border border-dashed p-4 transition-colors",
+        "min-h-32 min-w-0 rounded-xl border border-dashed p-4 transition-colors",
         drag?.over === tier ? "border-highlight bg-highlight/10" : "border-border bg-card/60",
       )}
     >
@@ -158,7 +158,7 @@ function TagsPage() {
             <div
               key={tag.id}
               className={cn(
-                "flex min-h-11 items-center gap-1 rounded-full border bg-background/80 pl-1 pr-1 text-sm",
+                "flex min-h-11 min-w-0 max-w-full items-center gap-1 rounded-full border bg-background/80 pl-1 pr-1 text-sm",
                 openId === tag.id ? "border-highlight" : "border-border",
                 drag?.id === tag.id && "opacity-40",
               )}
@@ -167,7 +167,7 @@ function TagsPage() {
                 type="button"
                 aria-label={`Drag ${tag.name}`}
                 title="Drag to move between Primary and Secondary"
-                className="grid size-9 cursor-grab place-items-center rounded-full text-muted-foreground active:cursor-grabbing"
+                className="grid size-9 shrink-0 cursor-grab place-items-center rounded-full text-muted-foreground active:cursor-grabbing"
                 style={{ touchAction: "none" }}
                 onPointerDown={(e) => startDrag(e, tag)}
               >
@@ -183,7 +183,7 @@ function TagsPage() {
                 type="button"
                 aria-label={`Move ${tag.name} to ${otherTier(tag.tier)}`}
                 title={`Move to ${otherTier(tag.tier)}`}
-                className="grid size-9 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground"
+                className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground"
                 onClick={() => tierMut.mutate({ id: tag.id, tier: otherTier(tag.tier) })}
               >
                 <ArrowLeftRight className="size-4" />
@@ -191,7 +191,7 @@ function TagsPage() {
               <button
                 type="button"
                 aria-label={`Delete ${tag.name}`}
-                className="grid size-9 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground"
+                className="grid size-9 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-secondary hover:text-foreground"
                 onClick={() => confirmDelete(tag)}
               >
                 <X className="size-4" />
@@ -252,7 +252,7 @@ function TagsPage() {
         </form>
 
         {hub.isLoading ? <p className="text-sm text-muted-foreground">Loading tags…</p> : null}
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {renderZone("primary", primary)}
           {renderZone("secondary", secondary)}
         </div>
@@ -262,7 +262,7 @@ function TagsPage() {
       {drag ? (
         <div
           aria-hidden
-          className="pointer-events-none fixed z-50 -translate-x-1/2 -translate-y-1/2 rounded-full border border-highlight bg-background px-3 py-1.5 text-sm shadow-soft"
+          className="pointer-events-none fixed z-50 max-w-[80vw] truncate -translate-x-1/2 -translate-y-1/2 rounded-full border border-highlight bg-background px-3 py-1.5 text-sm shadow-soft"
           style={{ left: drag.x, top: drag.y - DRAG_THRESHOLD * 4 }}
         >
           {drag.name}

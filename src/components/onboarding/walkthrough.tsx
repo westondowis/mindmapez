@@ -78,8 +78,8 @@ export function Walkthrough({
   if (phase === "highlight") {
     const insight = SECTOR_INSIGHT[sector.id];
     return (
-      <div className="pointer-events-none absolute inset-x-0 bottom-24 z-40 flex justify-center px-3 md:bottom-8">
-        <div className="pointer-events-auto w-full max-w-md rounded-2xl border border-highlight/50 bg-background/95 p-4 shadow-soft backdrop-blur-md">
+      <div className="relative z-40 flex max-h-[45%] shrink-0 justify-center overflow-y-auto overscroll-contain px-3 pt-2">
+        <div className="pointer-events-auto h-fit w-full max-w-md rounded-2xl border border-highlight/50 bg-background/95 p-4 shadow-soft backdrop-blur-md">
           <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-highlight">{sector.anatomy}</p>
           <h2 className="mt-1 font-display text-xl leading-snug">{insight.handles}</h2>
           <p className="mt-2 text-sm text-muted-foreground">
@@ -99,8 +99,8 @@ export function Walkthrough({
 
   if (phase === "ready") {
     return (
-      <div className="pointer-events-none absolute inset-x-0 bottom-24 z-40 flex justify-center px-4 md:bottom-8">
-        <div className="pointer-events-auto max-w-md rounded-2xl border border-border bg-background/95 p-4 shadow-soft backdrop-blur-md">
+      <div className="relative z-40 flex max-h-[45%] shrink-0 justify-center overflow-y-auto overscroll-contain px-3 pt-2">
+        <div className="pointer-events-auto h-fit max-w-md rounded-2xl border border-border bg-background/95 p-4 shadow-soft backdrop-blur-md">
           <h2 className="font-display text-2xl">Your brain is ready</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             The regions are yours to rename. Open any lobe when you want to keep building.
@@ -208,7 +208,7 @@ export function Walkthrough({
           </>
         )}
         {error ? <p className="mt-2 text-sm text-destructive">{error}</p> : null}
-        <div className="mt-4 flex justify-end gap-2">
+        <div className="mt-4 flex flex-wrap justify-end gap-2">
           {phase === "node" ? (
             <Button type="button" variant="ghost" onClick={() => setPhase("name")}>
               Back

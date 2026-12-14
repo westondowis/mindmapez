@@ -16,7 +16,7 @@ export const Route = createFileRoute("/assistant")({ component: AssistantRoute }
  * and its bottom padding (bottom-nav height + safe-area inset + gap). Header and input are
  * shrink-0, the history is the only scroller, so the input always sits just above the nav.
  */
-const PAGE_HEIGHT = `calc(100dvh - 1.25rem - ${CONTENT_BOTTOM_PADDING})`;
+const PAGE_HEIGHT = `calc(var(--visible-height) - var(--safe-top) - 1.25rem - ${CONTENT_BOTTOM_PADDING})`;
 
 const STARTERS = [
   "What are my biggest real estate lessons?",
@@ -62,7 +62,7 @@ function AssistantPage() {
 
   return (
     <AppShell>
-      <div className="mx-auto flex max-w-2xl flex-col" style={{ height: PAGE_HEIGHT }}>
+      <div className="assistant-page mx-auto flex max-w-2xl flex-col" style={{ height: PAGE_HEIGHT }}>
         <div className="shrink-0">
           <PageHeader
             kicker="Companion"

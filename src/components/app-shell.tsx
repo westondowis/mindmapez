@@ -56,11 +56,43 @@ export function AppShell({
   const meshTap = useRef(0);
   const navRef = useRef<HTMLElement>(null);
 
+  // Safari can shrink only the visual viewport while an input is focused.
+  // Keep fixed editors inside that rectangle without interfering with pinch zoom.
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const root = document.documentElement;
+    const sync = () => {
+      const keyboard = viewport.scale === 1 && window.innerHeight - viewport.height > 100;
+      if (keyboard) {
+        root.style.setProperty("--visible-height", `${viewport.height}px`);
+        root.style.setProperty("--visible-top", `${viewport.offsetTop}px`);
+      } else {
+        root.style.removeProperty("--visible-height");
+        root.style.removeProperty("--visible-top");
+      }
+      root.toggleAttribute("data-keyboard", keyboard);
+    };
+    sync();
+    viewport.addEventListener("resize", sync);
+    viewport.addEventListener("scroll", sync);
+    return () => {
+      viewport.removeEventListener("resize", sync);
+      viewport.removeEventListener("scroll", sync);
+      root.style.removeProperty("--visible-height");
+      root.style.removeProperty("--visible-top");
+      root.removeAttribute("data-keyboard");
+    };
+  }, []);
+
   useLayoutEffect(() => {
     const root = document.documentElement;
     const apply = () => {
       const value = locked ? "0px" : bottomNavCssValue(readBottomNavBox(navRef.current));
-      root.style.setProperty(BOTTOM_NAV_CSS_VAR, value);
+      // Leave the breakpoint fallback in control while the rail is showing.
+      // A stale inline 0px would cover the first frame after a phone rotation.
+      if (!locked && value === "0px") root.style.removeProperty(BOTTOM_NAV_CSS_VAR);
+      else root.style.setProperty(BOTTOM_NAV_CSS_VAR, value);
     };
     apply();
     const nav = navRef.current;
@@ -88,7 +120,7 @@ export function AppShell({
     <div className="mesh-field relative min-h-dvh">
       <div className="dot-grid pointer-events-none absolute inset-0 opacity-70" />
       {!locked ? (
-        <aside className="fixed inset-y-0 left-0 z-30 hidden w-16 flex-col items-center border-r border-border bg-background/80 py-4 backdrop-blur-md md:flex">
+        <aside className="app-rail fixed inset-y-0 left-0 z-30 hidden w-16 overflow-y-auto [&>*]:shrink-0 flex-col items-center border-r border-border bg-background/80 py-4 backdrop-blur-md md:flex">
           <Link to="/" className="mb-6 flex size-10 items-center justify-center" aria-label="MindMesh">
             <span className="relative flex size-8 items-center justify-center">
               <span className="absolute inset-0 rounded-full bg-highlight/30 animate-pulse-ring" />
@@ -162,7 +194,7 @@ export function AppShell({
         className={cn(
           "relative z-10 min-h-dvh",
           locked ? "md:pl-0" : "md:pl-16",
-          !bleed && "px-4 py-5 sm:px-6 lg:px-8",
+          !bleed && "app-page px-4 py-5 sm:px-6 lg:px-8",
         )}
         style={bleed || locked ? undefined : { paddingBottom: CONTENT_BOTTOM_PADDING }}
       >
@@ -173,8 +205,7 @@ export function AppShell({
         <nav
           ref={navRef}
           data-testid="bottom-nav"
-          className="fixed inset-x-0 bottom-0 z-30 flex min-h-16 items-center justify-around border-t border-border bg-background/90 px-1 pt-1.5 backdrop-blur-md touch-manipulation md:hidden"
-          style={{ transform: "none", zoom: 1, paddingBottom: "calc(0.375rem + env(safe-area-inset-bottom, 0px))" }}
+          className="mobile-tabs fixed inset-x-0 bottom-0 z-30 grid items-stretch border-t border-border bg-background/90 backdrop-blur-md touch-manipulation md:hidden"
         >
           {(
             [
@@ -206,7 +237,7 @@ export function AppShell({
                     : undefined
                 }
                 className={cn(
-                  "flex min-h-12 min-w-12 flex-col items-center justify-center gap-0.5 rounded-md px-2 text-[10px]",
+                  "flex min-h-12 flex-col items-center justify-center gap-0.5 rounded-md whitespace-nowrap",
                   active ? "text-primary" : "text-muted-foreground",
                 )}
               >
@@ -214,7 +245,7 @@ export function AppShell({
                   <Icon className="size-5" />
                   {item.to === "/review" ? <ReviewBadge /> : null}
                 </span>
-                {item.label}
+                <span data-tab-label>{item.label}</span>
               </Link>
             );
           })}

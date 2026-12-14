@@ -14,13 +14,13 @@ export const BOTTOM_CHROME_GAP_PX = 12;
  * Bottom padding for scroll containers so the last interactive control clears
  * the fixed bottom nav, the iOS home indicator, and a small gap.
  */
-export const CONTENT_BOTTOM_PADDING = `calc(var(${BOTTOM_NAV_CSS_VAR}, 0px) + env(safe-area-inset-bottom, 0px) + ${BOTTOM_CHROME_GAP})`;
+export const CONTENT_BOTTOM_PADDING = `calc(var(${BOTTOM_NAV_CSS_VAR}, 0px) + var(--safe-bottom, 0px) + ${BOTTOM_CHROME_GAP})`;
 
 /** Bottom offset for floating chrome that should sit just above the nav. Same formula as content padding. */
 export const ABOVE_BOTTOM_NAV = CONTENT_BOTTOM_PADDING;
 
 /** Bottom offset for sheets that should rest flush on top of the nav (no extra gap). */
-export const CLEAR_BOTTOM_NAV = `calc(var(${BOTTOM_NAV_CSS_VAR}, 0px) + env(safe-area-inset-bottom, 0px))`;
+export const CLEAR_BOTTOM_NAV = `calc(var(${BOTTOM_NAV_CSS_VAR}, 0px) + var(--safe-bottom, 0px))`;
 
 function clampPx(n: number): number {
   return Number.isFinite(n) && n > 0 ? n : 0;

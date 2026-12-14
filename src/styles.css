@@ -42,6 +42,7 @@ html, body {
   }
   body {
     overflow-x: hidden;
+    overflow-wrap: anywhere;
     font-family: var(--font-sans);
   }
 }
@@ -49,9 +50,17 @@ html, body {
 /* Bottom nav height excluding safe-area; 0 on desktop where the nav is hidden.
    Measured at runtime from the nav box so large text still clears it. */
 :root {
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --visible-height: 100dvh;
+  --visible-top: 0px;
+  --visible-center: calc(var(--visible-top) + (var(--visible-height) + var(--safe-top) - var(--safe-bottom)) / 2);
+  --dialog-height: calc(var(--visible-height) - var(--safe-top) - var(--safe-bottom) - 1rem);
   --bottom-nav-h: 0px;
   --bottom-chrome-gap: 0.75rem;
-  --content-bottom-pad: calc(var(--bottom-nav-h, 0px) + env(safe-area-inset-bottom, 0px) + var(--bottom-chrome-gap));
+  --content-bottom-pad: calc(var(--bottom-nav-h, 0px) + var(--safe-bottom) + var(--bottom-chrome-gap));
 }
 @media (max-width: 767px) {
   :root {
@@ -63,13 +72,14 @@ html, body {
     bottom: var(--content-bottom-pad);
   }
   .clear-bottom-nav {
-    bottom: calc(var(--bottom-nav-h, 0px) + env(safe-area-inset-bottom, 0px));
+    bottom: calc(var(--bottom-nav-h, 0px) + var(--safe-bottom));
   }
 }
 
 .mesh-field {
   background:
     radial-gradient(1100px 540px at 50% -10%, rgb(136 187 216 / 18%), transparent 55%),
+    linear-gradient(rgb(0 14 21 / 54%), rgb(0 14 21 / 54%)),
     #00171c url("/mesh-bg.jpg") center / cover no-repeat;
 }
 
@@ -111,9 +121,8 @@ html, body {
 }
 .quick-add-pulse:hover, .quick-add-pulse[aria-expanded="true"] { animation-play-state: paused; box-shadow: 0 0 26px 6px rgb(249 197 75 / 65%); }
 
-.brain-depth .react-flow__viewport {
-  transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
-}
+/* React Flow animates navigation itself. A CSS transition on its viewport
+   also interpolates resize corrections, clipping nodes during rotation. */
 
 .mindmesh-flow {
   touch-action: none;
@@ -234,12 +243,7 @@ html, body {
   .mindmesh-flow .react-flow__minimap {
     display: none;
   }
-  .mindmesh-flow .react-flow__controls {
-    transform: none;
-    bottom: var(--content-bottom-pad) !important;
-    left: 0.6rem !important;
-    margin: 0;
-  }
+
   .brain-ctrl {
     width: 3rem;
     height: 3rem;
@@ -275,9 +279,7 @@ html, body {
   .brain-spotlight {
     animation: none;
   }
-  .brain-depth .react-flow__viewport {
-    transition: none;
-  }
+
 }
 
 /* Memory neuron: a slow ambient glow, a soma ripple, and a flare on each myelin
@@ -430,3 +432,82 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
   .neural-dot.is-live::after { animation: none; opacity: 0; }
 }
+
+/* Insets are consumed once by the work area. Descendant sheets are bounded
+   by that area, including in an installed app or with the keyboard visible. */
+.app-page {
+  padding-top: calc(1.25rem + var(--safe-top));
+  padding-inline: max(1rem, var(--safe-left)) max(1rem, var(--safe-right));
+}
+.app-rail {
+  left: var(--safe-left);
+  padding-block: calc(1rem + var(--safe-top)) calc(1rem + var(--safe-bottom));
+}
+@media (min-width: 768px) {
+  .app-page { padding-inline: calc(5.5rem + var(--safe-left)) calc(1.5rem + var(--safe-right)); }
+  .mesh-with-sidebar { --rail: 4rem; }
+}
+.mobile-tabs {
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  padding-inline: var(--safe-left) var(--safe-right);
+  padding-bottom: var(--safe-bottom);
+  min-height: calc(4rem + var(--safe-bottom));
+  font-size: clamp(9px, 2.65vw, 11px);
+}
+:root[data-keyboard] { --bottom-nav-h: 0px; }
+:root[data-keyboard] .mobile-tabs { display: none; }
+:root[data-keyboard] .assistant-page { min-height: 17rem; }
+.mesh-screen {
+  top: calc(var(--visible-top) + var(--safe-top));
+  height: calc(var(--visible-height) - var(--safe-top) - var(--content-bottom-pad));
+  left: calc(var(--safe-left) + var(--rail, 0px));
+  right: var(--safe-right);
+}
+@media (max-width: 767px) { .mesh-screen .clear-bottom-nav { bottom: 0; } }
+.mesh-header {
+  background: linear-gradient(to bottom, #071923, #00030a);
+  flex: none;
+  max-height: clamp(6rem, 62%, max(6rem, 100% - 9rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.5rem;
+  scrollbar-width: thin;
+}
+.mesh-header:has([data-testid="voice-controls"]) { max-height: 76%; }
+.mesh-header:has([data-testid="voice-controls"]) :is(#sector-ideas, [data-testid="sector-description"], [data-testid="sector-actions"]) { display: none; }
+.mesh-screen:has([data-testid="branch-viewport"]) { background: #00030a; }
+
+.mesh-footer { background: #141414; }
+@media (max-height: 500px) {
+  .assistant-page header { margin-bottom: 0.5rem; }
+  .assistant-page header p { display: none; }
+}
+:root[data-keyboard] .assistant-page header { display: none; }
+.mesh-footer .react-flow__controls {
+  position: static;
+  display: flex;
+  flex-direction: row;
+  margin: 0;
+  border-radius: 0.75rem;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+}
+.mesh-footer .react-flow__controls-button {
+  width: clamp(34px, 10vw, 44px);
+  height: 42px;
+  background: var(--color-card);
+  color: var(--color-foreground);
+  border: 0;
+}
+.mesh-footer .react-flow__controls-button svg { fill: currentColor; }
+@media (max-width: 1023px), (max-height: 620px) {
+  .mindmesh-flow .react-flow__minimap { display: none; }
+}
+@media (pointer: coarse) {
+  input:not([type=checkbox], [type=radio]), textarea, select { font-size: max(16px, 1rem); }
+}
+
+/* A save confirmation must clear the graph's 48px control row as well as the tabs. */
+:root { --toast-bottom: var(--content-bottom-pad); }
+:root:has(.mesh-footer) { --toast-bottom: calc(var(--content-bottom-pad) + 3.5rem); }

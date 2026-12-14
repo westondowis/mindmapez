@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { VoiceGlow } from "@/lib/voice-glow";
 import { VoicePanel } from "@/components/brain/voice-panel";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -12,6 +13,7 @@ import {
   useNodesInitialized,
   useReactFlow,
   useViewport,
+  useStore,
   useNodes,
   type Edge,
   type Node,
@@ -20,7 +22,7 @@ import {
 import "@xyflow/react/dist/style.css";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { Plus } from "lucide-react";
+import { ChevronDown, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { BrainOverview } from "@/components/brain/brain-overview";
 import { BranchComposer } from "@/components/brain/branch-composer";
@@ -29,7 +31,6 @@ import { NavTrail } from "@/components/brain/nav-trail";
 import { RecordDock } from "@/components/brain/record-dock";
 import { SectorEditor } from "@/components/brain/sector-editor";
 import { SectorGuide } from "@/components/brain/sector-guide";
-import { sectorTitle } from "@/lib/brain";
 import { Button } from "@/components/ui/button";
 import { markAccountDirty, registerAccountFlusher } from "@/lib/account-persist";
 import {
@@ -300,7 +301,6 @@ function toBranchElements(
   sectors: BrainSector[],
   memory: { openId: string | null; onEdit: (id: string) => void; onDismiss: () => void; onOpenCluster?: (branchId: string) => void },
   safeX: { minX: number; maxX: number } | null = null,
-  frameH = 0,
 ) {
   const sector = sectorById(sectorId, sectors);
   const nodes: Node[] = [];
@@ -328,10 +328,15 @@ function toBranchElements(
     });
     const primaries = childrenOf(graph.concepts, null, sectorId);
     primaries.forEach((c, i) => {
-      const pos =
-        c.positionX != null && c.positionY != null
-          ? { x: c.positionX, y: c.positionY }
-          : rowBelow(i, primaries.length, { x: 0, y: 10 }, 210, 250);
+      // Some older layouts place the first primary directly over the return portal.
+      // Preserve custom positions unless their node box collides with another node.
+      const free = (x: number, y: number) => nodes.every(n =>
+        Math.abs(n.position.x - x) >= (n.type === "portal" ? 160 : 124) ||
+        Math.abs(n.position.y - y) >= (n.type === "portal" ? 185 : 124));
+      const pos = c.positionX != null && c.positionY != null && free(c.positionX, c.positionY)
+        ? { x: c.positionX, y: c.positionY }
+        : rowBelow(i, primaries.length, { x: 0, y: 0 }, 210, 190);
+      while (!free(pos.x, pos.y)) pos.y += 150;
       const kids = childrenOf(graph.concepts, c.id);
       nodes.push({
         id: c.id,
@@ -401,7 +406,6 @@ function toBranchElements(
 
   const current = graph.concepts.find((c) => c.id === branchId);
   if (!current) return { nodes, edges };
-  const parent = current.parentId ? graph.concepts.find((c) => c.id === current.parentId) : null;
   nodes.push({
     id: current.id,
     type: "concept",
@@ -583,6 +587,24 @@ function KeepVisible({ nodeId, panelPx }: { nodeId: string | null; panelPx: numb
   return null;
 }
 
+/** React Flow fits once on mount. Fit again after rotation, keyboard or header
+ * changes and after adding a node, without resetting the user's pan on ordinary selection or drag. */
+function FitOnResize() {
+  const width = useStore(s => s.width);
+  const height = useStore(s => s.height);
+  const flow = useReactFlow();
+  const count = useStore(s => s.nodes.length);
+  const ready = useNodesInitialized();
+  useEffect(() => {
+    // A view change may invalidate measurements between scheduling and the next
+    // paint. Re-schedule on readiness even if the outer dimensions stayed equal.
+    if (!ready || !width || !height || !count) return;
+    const id = requestAnimationFrame(() => { void flow.fitView({ padding: 0.18 }); });
+    return () => cancelAnimationFrame(id);
+  }, [flow, width, height, count, ready]);
+  return null;
+}
+
 /** Wait for real node measurements before centering a deep-search destination. */
 function SearchFocus({ target }: { target: { id: string; request: number } | null }) {
   const ready = useNodesInitialized();
@@ -686,10 +708,10 @@ export function MeshCanvas({
     : false;
 
   // Safe horizontal band (flow units) for neuron somas: 44px inside the canvas edges at the current view.
+  const [controlSlot, setControlSlot] = useState<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef({ x: 0, y: 0, zoom: 1 });
   const [safeX, setSafeX] = useState<{ minX: number; maxX: number } | null>(null);
-  const [frameH, setFrameH] = useState(0);
   const safeXRef = useRef(safeX);
   safeXRef.current = safeX;
   useEffect(() => {
@@ -697,7 +719,6 @@ export function MeshCanvas({
     if (!el || typeof window === "undefined") return;
     const measure = () => {
       const w = el.clientWidth;
-      setFrameH((h) => (Math.abs(h - el.clientHeight) < 24 ? h : el.clientHeight));
       const { x, zoom } = viewportRef.current;
       if (w <= 0 || zoom <= 0) return;
       const next = { minX: (SAFE_MARGIN - x) / zoom, maxX: (w - SAFE_MARGIN - x) / zoom };
@@ -739,9 +760,8 @@ export function MeshCanvas({
       graph.sectors?.length ? graph.sectors : defaultSectors(),
       memory,
       safeX,
-      frameH,
     );
-  }, [safeX, frameH, graph, touring, tourFilter, tourFocus, sectorId, branchId, selectedId, composing, draftParent, expanded, editing, openMemoryId, editMemory, dismissMemory, setDetailBranchId]);
+  }, [safeX, graph, touring, tourFilter, tourFocus, sectorId, branchId, selectedId, draftParent, expanded, editing, openMemoryId, editMemory, dismissMemory, setDetailBranchId]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState(built.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState(built.edges);
@@ -983,7 +1003,6 @@ export function MeshCanvas({
   const sectors = graph.sectors?.length ? graph.sectors : defaultSectors();
   const selectedConcept = graph.concepts.find((c) => c.id === selectedId) ?? null;
   const detailBranch = graph.concepts.find(c => c.id === detailBranchId) ?? null;
-  const currentBranch = branchId ? graph.concepts.find((c) => c.id === branchId) ?? null : selectedConcept;
   const crumbs = breadcrumbPath(graph.concepts, sectorId, branchId, sectors);
   const addLabel = selectedConcept
     ? `Add sub-branch to ${selectedConcept.name}`
@@ -1176,85 +1195,74 @@ export function MeshCanvas({
     .map((c) => c.label)
     .join(" > ");
 
+  const sector = sectorId ? sectorById(sectorId, sectors) : null;
+  const showDetails = showFlow && detailBranch && selectedConcept && !composing && !editing && !editingSector && !sortAsk;
   return (
-    <div data-testid="branch-viewport" className="absolute inset-0 h-full w-full overflow-hidden overscroll-none">
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-30">
-      <NavTrail
-        search={!guide ? <GraphSearchDialog graph={graph} onPick={pickSearchResult} /> : undefined}
-        crumbs={crumbs}
-        sectorId={sectorId}
-        sectors={sectors}
-        branchName={currentBranch?.name ?? selectedConcept?.name ?? null}
-        onCrumb={onCrumb}
-        onBack={goBack}
-        onOverview={goOverview}
-      />
-
-      {showFlow && !composing && !editing && !editingSector && !selectedConcept ? (
-        <div className="pointer-events-none relative z-30 flex flex-col items-stretch gap-1.5 px-2 pb-1 [&_button]:pointer-events-auto">
-          {(() => {
-            const sec = sectors.find((x) => x.id === sectorId);
-            if (!sec) return null;
-            const t = sectorTitle(sec);
-            return (
-              <div className="mx-auto flex w-full max-w-md flex-wrap items-start justify-between gap-2">
-                <div className="min-w-[8rem] flex-1 rounded-xl border border-white/10 bg-black/50 px-3 py-1.5 text-white">
-                  <p className="truncate text-sm font-medium">{t.anatomy} <EmojiGlyph value={t.emoji} />{t.renamed ? ` · ${t.short}` : ""}</p>
-                  {t.renamed ? <p className="truncate text-[11px] text-white/60" title={t.user}>{t.user}</p> : null}
+    <div data-testid="branch-viewport" className="absolute inset-0 flex flex-col overflow-hidden overscroll-none">
+      {!guide && (
+        <header data-testid="mesh-header" className="mesh-header">
+          <div className={cn("mx-auto flex w-full gap-2", sector ? "max-w-xl flex-col" : "max-w-3xl items-start")}>
+            <NavTrail
+              search={<GraphSearchDialog graph={graph} onPick={pickSearchResult} />}
+              crumbs={crumbs}
+              onCrumb={onCrumb}
+              onBack={goBack}
+              onOverview={goOverview}
+            />
+            <SectorGuide
+              sector={sector}
+              branch={Boolean(branchId)}
+              voice={
+                <VoicePanel
+                  glow={glow}
+                  sector={sectorId ?? spotlightId ?? null}
+                  branch={branchId ?? detailBranchId ?? null}
+                  onSpeaking={setSpeaking}
+                  onActiveChange={setVoiceActive}
+                  onNavigate={(id) => {
+                    const target = graph.concepts.find(c => c.id === id);
+                    if (!target) return false;
+                    setSearchFocus(null);
+                    setDetailBranchId(null);
+                    setSelectedId(id);
+                    setSectorId(target.sectorId);
+                    setBranchId(id);
+                    setExpanded(previous => new Set(previous).add(id));
+                    return true;
+                  }}
+                />
+              }
+              quickAdd={sectorId && (
+                <QuickAdd
+                  key={`${sectorId}/${branchId ?? ""}`}
+                  conceptId={branchId && graph.concepts.some((c) => c.id === branchId) ? branchId : null}
+                  label={levelLabel(graph.concepts, sectorById(sectorId, sectors).label, branchId)}
+                />
+              )}
+              details={showDetails && detailBranch && (
+                <button type="button" aria-label={`Show details for ${detailBranch.name}`}
+                  aria-expanded={detail.expanded}
+                  onClick={() => setDetail(d => toggleDetail(d))}
+                  className="flex min-h-10 min-w-0 max-w-[45%] items-center gap-1 rounded-full border border-border px-2 text-xs">
+                  <span className="truncate"><EmojiGlyph value={detailBranch.emoji} /> {detailBranch.name}</span>
+                  <ChevronDown className="size-4 shrink-0" />
+                </button>
+              )}
+              actions={sectorId && !branchId && (
+                <div className="flex flex-wrap items-center gap-1.5" data-testid="sector-actions">
+                  <Button type="button" size="sm" className="h-10 flex-1 px-2" title={addLabel}
+                    onClick={() => { setActionError(null); setComposing(true); }}>
+                    <Plus className="size-3.5" />{selectedConcept ? "Add sub-branch" : "Add branch"}
+                  </Button>
+                  <Button type="button" size="sm" variant="secondary" className="h-10" onClick={() => setEditingSectorId(sectorId)}>Edit</Button>
+                  <Button type="button" size="sm" variant="outline" className="h-10" onClick={() => setSortAsk(true)}>Sort</Button>
                 </div>
-                <SectorGuide sector={sec} />
-              </div>
-            );
-          })()}
-          <div className="flex flex-wrap items-center justify-center gap-1.5">
-            <Button
-              type="button"
-              size="sm"
-              className="h-9 max-w-full px-2.5 text-xs shadow-soft"
-              disabled={!sectorId}
-              onClick={() => {
-                setActionError(null);
-                setComposing(true);
-              }}
-            >
-              <Plus className="size-3.5" />
-              <span className="truncate">{addLabel}</span>
-            </Button>
-            {sectorId ? (
-              <Button type="button" size="sm" variant="secondary" className="h-9 px-2.5 text-xs" onClick={() => setEditingSectorId(sectorId)}>
-                Edit
-              </Button>
-            ) : null}
-            <Button type="button" size="sm" variant="outline" className="h-9 px-2.5 text-xs" onClick={() => setSortAsk(true)}>
-              Sort
-            </Button>
+              )}
+            />
           </div>
-          <p className="text-center text-[11px] text-muted-foreground">
-            Select a branch to record into it.
-          </p>
-        </div>
-      ) : null}
-      </div>
-      {/* Canvas bounds depend only on navigation level, never selection or floating card height. */}
-      <div ref={frameRef} data-testid="graph-canvas-frame" className={cn("absolute inset-x-0 bottom-0 overflow-hidden", showFlow ? "top-[8.75rem] md:top-36" : "top-28")}>
-      <VoicePanel
-        glow={glow}
-        sector={sectorId ?? spotlightId ?? null}
-        branch={branchId ?? detailBranchId ?? null}
-        onSpeaking={setSpeaking}
-        onActiveChange={setVoiceActive}
-        onNavigate={(id) => {
-          const target = graph.concepts.find(c => c.id === id);
-          if (!target) return false;
-          setSearchFocus(null);
-          setDetailBranchId(null);
-          setSelectedId(id);
-          setSectorId(target.sectorId);
-          setBranchId(id);
-          setExpanded(previous => new Set(previous).add(id));
-          return true;
-        }}
-      />
+        </header>
+      )}
+      <div ref={frameRef} data-testid="graph-canvas-frame" className="relative min-h-0 flex-1 overflow-hidden">
       {!showFlow ? (
         <BrainOverview
           glow={glow}
@@ -1280,7 +1288,7 @@ export function MeshCanvas({
       ) : (
         <ReactFlow
           key={viewKey}
-          className={cn("mindmesh-flow h-full", "brain-depth")}
+          className="mindmesh-flow h-full"
           nodes={nodes}
           edges={edges}
           onNodesChange={onNodesChange}
@@ -1353,8 +1361,8 @@ export function MeshCanvas({
           onNodeDrag={onNodeDrag}
           onNodeDragStop={onNodeDragStop}
           fitView
-          fitViewOptions={{ padding: 0.28, duration: 420 }}
-          minZoom={0.45}
+          fitViewOptions={{ padding: 0.18 }}
+          minZoom={0.1}
           maxZoom={2.2}
           zoomOnScroll
           zoomOnPinch
@@ -1368,10 +1376,11 @@ export function MeshCanvas({
           deleteKeyCode={null}
         >
           <Background variant={BackgroundVariant.Dots} gap={28} size={1} color="rgb(136 187 216 / 18%)" />
+          {!searchFocus && <FitOnResize />}
           <SearchFocus target={searchFocus} />
           <ViewportProbe target={viewportRef} />
           <KeepVisible nodeId={detail.expanded ? detail.branchId : null} panelPx={panelPx} />
-          <Controls showInteractive={false} position="bottom-left" />
+          {controlSlot && createPortal(<Controls orientation="horizontal" showInteractive={false} fitViewOptions={{ padding: 0.18 }} />, controlSlot)}
           <MiniMap
             position="bottom-right"
             pannable
@@ -1413,28 +1422,56 @@ export function MeshCanvas({
             Auto sort
           </Button>
           <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(selectedConcept)}>
-            Edit {selectedConcept.name}
+            <span className="truncate">Edit {selectedConcept.name}</span>
           </Button>
         </BranchDetailOverlay>
       ) : null}
 
-      {showFlow && !touring && sectorId ? (
-        <div className={cn("pointer-events-none absolute inset-x-0 bottom-0 z-30", "top-[8.75rem] md:top-36")}>
-          <div className="pointer-events-auto absolute right-0 top-0 h-0 w-0">
-            <QuickAdd
-              key={`${sectorId}/${branchId ?? ""}`}
-              conceptId={branchId && graph.concepts.some((c) => c.id === branchId) ? branchId : null}
-              label={levelLabel(graph.concepts, sectorById(sectorId, sectors).label, branchId)}
+      {showFlow && (
+        <div className="mesh-footer relative flex h-12 shrink-0 items-end gap-2 px-2 pt-1">
+          <div ref={setControlSlot} data-testid="graph-controls" className="shrink-0" />
+          {showDetails && selectedConcept && !detail.expanded && (
+            <RecordDock
+              key={selectedConcept.id}
+              pathLabel={recordPath || selectedConcept.name}
+              memories={memoriesForBranch(graph.memories, graph.connections, selectedConcept.id)}
+              pending={voiceMut.isPending || fileMut.isPending}
+              onOpenMemory={onSelectMemory}
+              onSave={(input) => {
+                voiceMut.mutate({
+                  data: {
+                    title: input.transcript.slice(0, 80) || "Voice note",
+                    body: input.transcript || "Voice note",
+                    memoryType: "voice",
+                    transcript: input.transcript || null,
+                    mediaUrl: input.mediaUrl,
+                    mediaMime: input.mediaMime,
+                    mediaName: input.mediaName,
+                    conceptId: selectedConcept.id,
+                  },
+                });
+              }}
+              onSaveNote={(input) => {
+                voiceMut.mutate({
+                  data: {
+                    title: input.title,
+                    body: input.body,
+                    memoryType: "text",
+                    conceptId: selectedConcept.id,
+                  },
+                });
+              }}
+              onSaveFile={(item) => fileMut.mutate({ item, conceptId: selectedConcept.id })}
             />
-          </div>
+          )}
         </div>
-      ) : null}
+      )}
 
-      {!showFlow && !touring ? (
+      {!showFlow && !guide ? (
         <button
           type="button"
           onClick={() => navigate({ to: "/capture" })}
-          className="above-bottom-nav absolute right-4 z-20 flex size-14 items-center justify-center rounded-full bg-highlight text-highlight-foreground shadow-soft md:bottom-8 md:right-8"
+          className="absolute bottom-0 right-3 z-20 flex size-14 items-center justify-center rounded-full bg-highlight text-highlight-foreground shadow-soft md:right-6"
           aria-label="Capture a thought"
         >
           <Plus className="size-6" />
@@ -1515,42 +1552,6 @@ export function MeshCanvas({
         />
       ) : null}
 
-      {showFlow && detailBranch && selectedConcept && !composing && !editing && !editingSector && !sortAsk && !detail.expanded ? (
-        <div className="pointer-events-none absolute inset-0 z-40 [&>*]:pointer-events-auto">
-        <RecordDock
-          key={selectedConcept.id}
-          pathLabel={recordPath || selectedConcept.name}
-          memories={memoriesForBranch(graph.memories, graph.connections, selectedConcept.id)}
-          pending={voiceMut.isPending || fileMut.isPending}
-          onOpenMemory={onSelectMemory}
-          onSave={(input) => {
-            voiceMut.mutate({
-              data: {
-                title: input.transcript.slice(0, 80) || "Voice note",
-                body: input.transcript || "Voice note",
-                memoryType: "voice",
-                transcript: input.transcript || null,
-                mediaUrl: input.mediaUrl,
-                mediaMime: input.mediaMime,
-                mediaName: input.mediaName,
-                conceptId: selectedConcept.id,
-              },
-            });
-          }}
-          onSaveNote={(input) => {
-            voiceMut.mutate({
-              data: {
-                title: input.title,
-                body: input.body,
-                memoryType: "text",
-                conceptId: selectedConcept.id,
-              },
-            });
-          }}
-          onSaveFile={(item) => fileMut.mutate({ item, conceptId: selectedConcept.id })}
-        />
-        </div>
-      ) : null}
       {sortAsk ? (
         <div className="clear-bottom-nav absolute inset-x-0 top-0 z-40 grid place-items-end bg-background/55 p-4 md:bottom-0 md:place-items-center" onClick={() => setSortAsk(false)}>
           <div className="max-h-full w-full max-w-sm overflow-y-auto overscroll-contain rounded-2xl border border-border bg-card p-5 shadow-soft" role="dialog" aria-modal="true" aria-labelledby="sort-title" onClick={(e) => e.stopPropagation()}>

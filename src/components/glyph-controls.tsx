@@ -87,9 +87,9 @@ function EmojiSheet({ value, onPick, onClose }: { value: string; onPick: (v: str
   }, []);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); onClose(); } };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
 
   const q = query.trim();
@@ -118,7 +118,7 @@ function EmojiSheet({ value, onPick, onClose }: { value: string; onPick: (v: str
 
   return (
     <div
-      className="fixed inset-0 z-[80]"
+      className="mesh-screen fixed z-[80]"
       role="dialog"
       aria-modal="true"
       aria-label="Choose an icon"
@@ -130,7 +130,7 @@ function EmojiSheet({ value, onPick, onClose }: { value: string; onPick: (v: str
       onKeyDown={stopBubble}
     >
       <button type="button" aria-label="Close icon picker" className="absolute inset-0 bg-black/60" onClick={onClose} />
-      <div className="clear-bottom-nav absolute inset-x-0 flex max-h-[min(80dvh,38rem)] flex-col rounded-t-2xl border border-border bg-background/95 p-3 shadow-soft backdrop-blur-md md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:max-h-[min(86dvh,40rem)] md:w-[26rem] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl">
+      <div className="clear-bottom-nav absolute inset-x-0 flex max-h-[min(100%,38rem)] flex-col rounded-t-2xl border border-border bg-background/95 p-3 shadow-soft backdrop-blur-md md:inset-x-auto md:!bottom-auto md:left-1/2 md:top-1/2 md:max-h-[min(100%,40rem)] md:w-[26rem] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl">
         <div className="flex items-center gap-2">
           <Input
             placeholder={tab === "create" ? "Search icons…" : "Search all emoji…"}
@@ -145,7 +145,7 @@ function EmojiSheet({ value, onPick, onClose }: { value: string; onPick: (v: str
             <X className="size-4" />
           </button>
         </div>
-        <div className="mt-2 flex gap-1 overflow-x-auto pb-1 scrollbar-none">
+        <div className="mt-2 flex shrink-0 gap-1 overflow-x-auto pb-1 scrollbar-none">
           {tabs.map((t) => (
             <button
               key={t.id}

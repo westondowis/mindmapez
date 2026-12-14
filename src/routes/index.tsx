@@ -13,9 +13,12 @@ import { getGraph } from "@/lib/server/memories";
 
 export const Route = createFileRoute("/")({
   component: Home,
-  validateSearch: (search: Record<string, unknown>): { focus?: string; focusType?: SearchTarget["type"] } => ({
+  validateSearch: (
+    search: Record<string, unknown>,
+  ): { focus?: string; focusType?: SearchTarget["type"] } => ({
     focus: typeof search.focus === "string" ? search.focus : undefined,
-    focusType: search.focusType === "branch" || search.focusType === "memory" ? search.focusType : undefined,
+    focusType:
+      search.focusType === "branch" || search.focusType === "memory" ? search.focusType : undefined,
   }),
 });
 
@@ -36,7 +39,9 @@ function MeshPage() {
 
   return (
     <AppShell bleed locked={touring}>
-      <div className={`fixed inset-0 h-dvh overflow-hidden overscroll-none ${touring ? "" : "md:left-16"}`}>
+      <div
+        className={`mesh-screen fixed flex flex-col overflow-hidden overscroll-none ${touring ? "" : "mesh-with-sidebar"}`}
+      >
         {q.isError ? (
           <div className="grid h-full place-items-center px-6 text-center">
             <div>
@@ -54,17 +59,21 @@ function MeshPage() {
             <p className="text-sm text-muted-foreground">Growing your network…</p>
           </div>
         ) : (
-          <MeshCanvas
-            searchTarget={focus && focusType ? { id: focus, type: focusType } : undefined}
-            graph={q.data}
-            onSelectMemory={setOpenId}
-            onDismissMemory={() => setOpenId(null)}
-            guide={touring}
-            spotlightId={touring ? ((guidePick as BrainSectorId | null) ?? "frontal") : null}
-            onGuidePick={(id: BrainSectorId) => setGuidePick(id)}
-          />
+          <div className="relative min-h-0 flex-1">
+            <MeshCanvas
+              searchTarget={focus && focusType ? { id: focus, type: focusType } : undefined}
+              graph={q.data}
+              onSelectMemory={setOpenId}
+              onDismissMemory={() => setOpenId(null)}
+              guide={touring}
+              spotlightId={touring ? ((guidePick as BrainSectorId | null) ?? "frontal") : null}
+              onGuidePick={(id: BrainSectorId) => setGuidePick(id)}
+            />
+          </div>
         )}
-        {openId && !touring ? <MemorySheet memoryId={openId} onClose={() => setOpenId(null)} /> : null}
+        {openId && !touring ? (
+          <MemorySheet memoryId={openId} onClose={() => setOpenId(null)} />
+        ) : null}
         {q.data && touring ? (
           <Walkthrough graph={q.data} pickedId={guidePick} onDone={() => void q.refetch()} />
         ) : null}

@@ -118,7 +118,7 @@ try {
 
     page.setDefaultTimeout(7000);
     const button = (name) => page.getByRole("button", { name });
-    await button(/^Voice$/).tap();
+    await button(/^Voice Mode$/).tap();
     assert.equal(await page.evaluate(() => window.grants), 0);
     await button(/^Tap to talk$/).tap();
     await button(/Listening.*stop/).waitFor();
@@ -188,7 +188,7 @@ try {
       };
     });
     await page.addScriptTag({ content: script });
-    await button(/^Voice$/).tap();
+    await button(/^Voice Mode$/).tap();
     await button(/^Tap to talk$/).tap();
     await page.waitForFunction(() => window.starts === 2);
     await button(/Listening.*stop/).waitFor();

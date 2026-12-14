@@ -20,7 +20,7 @@ export function runPortalWarp(origin: { x: number; y: number }, navigate: () => 
   const h = window.innerHeight;
   el.width = w * dpr;
   el.height = h * dpr;
-  Object.assign(el.style, { position: "fixed", inset: "0", width: "100vw", height: "100vh", zIndex: "2147483000", pointerEvents: "all", touchAction: "none" });
+  Object.assign(el.style, { position: "fixed", inset: "0", width: "100vw", height: "100dvh", zIndex: "2147483000", pointerEvents: "all", touchAction: "none" });
   document.body.appendChild(el);
   const ctx = el.getContext("2d");
   ctx?.scale(dpr, dpr);

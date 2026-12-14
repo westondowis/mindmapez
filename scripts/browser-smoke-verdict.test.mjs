@@ -9,6 +9,7 @@ import {
   compareToBaseline,
   derivedPaths,
   exitCodeFor,
+  layoutErrors,
   normalizeBodyText,
   normalizedBodyTextHash,
   parseSmokeArgs,
@@ -377,10 +378,11 @@ test("browser-smoke wires the guard and verdict helpers", () => {
   assert.match(src, /from "\.\/browser-smoke-verdict\.mjs"/);
   assert.match(src, /const args = parseSmokeArgs\(process\.argv\.slice\(2\), process\.env\)/);
   assert.match(src, /const url = checkedUrl\(args\.url\)/);
-  assert.match(src, /const outPng = checkedOutputPath\(args\.outPng, \["\/workspace"\]\)/);
-  assert.match(src, /const mobilePng = checkedOutputPath\(derived\.mobilePng, \["\/workspace"\]\)/);
-  assert.match(src, /const outJson = checkedOutputPath\(derived\.verdictJson, \["\/workspace"\]/);
-  assert.match(src, /checkedOutputPath\(realpathSync\(args\.baseline\), \["\/workspace"\]/);
+  assert.ok(src.includes('const outputDirs = [fileURLToPath(new URL("../", import.meta.url))]'));
+  assert.match(src, /const outPng = checkedOutputPath\(args\.outPng, outputDirs\)/);
+  assert.match(src, /const mobilePng = checkedOutputPath\(derived\.mobilePng, outputDirs\)/);
+  assert.match(src, /const outJson = checkedOutputPath\(derived\.verdictJson, outputDirs/);
+  assert.match(src, /checkedOutputPath\(realpathSync\(args\.baseline\), outputDirs/);
   assert.match(src, /baselinePath === outJson/);
   assert.match(src, /normalizedBodyTextHash\(/);
   assert.match(src, /bodyTextPrefix\(/);
@@ -414,3 +416,21 @@ test("browser-smoke file I/O only touches guarded paths", () => {
   const stats = [...src.matchAll(/statSync\(\s*([A-Za-z_$][\w$.]*)/g)].map((m) => m[1]);
   assert.deepEqual(stats, ["baselinePath"]);
 });
+
+for (const [width,height] of [[375,812],[1280,800]]) {
+  test(`detects overlapping sector controls and clipped nodes at ${width}x${height}`, () => {
+    const box = (name, top, bottom) => ({name,left:16,right:width-16,top,bottom});
+    const groups = {
+      sector: [box("title",12,40),box("voice",40,80),box("description",88,140)],
+      chrome: [box("graph-canvas-frame",140,height-80),box("nav",height-64,height)],
+      nodes: [box("1 memory",height-114,height-82)],
+    };
+    assert.deepEqual(layoutErrors({width,height,groups}),[]);
+    groups.sector[1].bottom = 100;
+    groups.nodes[0].bottom = height-50;
+    const errors = layoutErrors({width,height,groups,clipped:["Dashboard"]});
+    assert.deepEqual(errors,["clipped tab: Dashboard","sector collision: voice / description","nodes outside bounds: 1 memory"]);
+    assert.equal(exitCodeFor(verdict({layoutErrors: errors}).viewports),3);
+    assert.equal(exitCodeFor(verdict({}, {horizontalOverflow: true}).viewports),3);
+  });
+}

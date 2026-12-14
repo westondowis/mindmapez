@@ -31,7 +31,7 @@ export function BranchComposer({
   const label = parent ? `Add sub-branch to ${parent.name}` : `Add primary branch in ${sector.label}`;
 
   return (
-    <aside className="clear-bottom-nav absolute inset-x-0 z-30 mx-auto w-full max-w-md rounded-t-2xl border border-border bg-background/95 p-5 shadow-soft backdrop-blur-md md:bottom-6 md:rounded-2xl">
+    <aside className="clear-bottom-nav absolute max-h-full overflow-y-auto overscroll-contain inset-x-0 z-30 mx-auto w-full max-w-md rounded-t-2xl border border-border bg-background/95 p-5 shadow-soft backdrop-blur-md md:bottom-0 md:rounded-2xl">
       <p className="text-[11px] font-medium uppercase tracking-[0.16em] text-primary">{label}</p>
       <p className="mt-2 text-sm text-muted-foreground">
         {asPrimary ? (
@@ -77,7 +77,7 @@ export function BranchComposer({
         placeholder="What lives here?"
       />
       {error ? <p className="mt-2 text-sm text-destructive">{error}</p> : null}
-      <div className="mt-4 flex justify-end gap-2">
+      <div className="mt-4 flex flex-wrap justify-end gap-2">
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
