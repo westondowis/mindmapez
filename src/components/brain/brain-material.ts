@@ -18,7 +18,7 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v6.1.1: auth exceptions reach /api/auth/$ (onAPIError.throw) so sign-in 500s answer JSON naming the cause.
 // v6.2.0: personal API keys (mm_live_ Bearer) + agent REST API /api/v1/* with an OpenAPI 3.1 spec.
 // v6.6.0: model hub (/hub): connect Claude/GPT/Gemini, per-model branch, chats saved as memories, grant-gated context, voice "ask <model>".
-export const BRAIN_BUILD = "v6.6.0";
+export const BRAIN_BUILD = "v6.6.1";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;
