@@ -14,6 +14,7 @@ import { Route as AssistantRouteImport } from './routes/assistant'
 import { Route as CaptureRouteImport } from './routes/capture'
 import { Route as ConnectorsRouteImport } from './routes/connectors'
 import { Route as DashboardRouteImport } from './routes/dashboard'
+import { Route as HubRouteImport } from './routes/hub'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as McpRouteImport } from './routes/mcp'
 import { Route as ReflectRouteImport } from './routes/reflect'
@@ -48,6 +49,11 @@ const CaptureRoute = CaptureRouteImport.update({
 const ConnectorsRoute = ConnectorsRouteImport.update({
   id: '/connectors',
   path: '/connectors',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HubRoute = HubRouteImport.update({
+  id: '/hub',
+  path: '/hub',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DashboardRoute = DashboardRouteImport.update({
@@ -137,6 +143,7 @@ export interface FileRoutesByFullPath {
   '/capture': typeof CaptureRoute
   '/connectors': typeof ConnectorsRoute
   '/dashboard': typeof DashboardRoute
+  '/hub': typeof HubRoute
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/reflect': typeof ReflectRoute
@@ -159,6 +166,7 @@ export interface FileRoutesByTo {
   '/capture': typeof CaptureRoute
   '/connectors': typeof ConnectorsRoute
   '/dashboard': typeof DashboardRoute
+  '/hub': typeof HubRoute
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/reflect': typeof ReflectRoute
@@ -182,6 +190,7 @@ export interface FileRoutesById {
   '/capture': typeof CaptureRoute
   '/connectors': typeof ConnectorsRoute
   '/dashboard': typeof DashboardRoute
+  '/hub': typeof HubRoute
   '/login': typeof LoginRoute
   '/mcp': typeof McpRoute
   '/reflect': typeof ReflectRoute
@@ -206,6 +215,7 @@ export interface FileRouteTypes {
     | '/capture'
     | '/connectors'
     | '/dashboard'
+    | '/hub'
     | '/login'
     | '/mcp'
     | '/reflect'
@@ -228,6 +238,7 @@ export interface FileRouteTypes {
     | '/capture'
     | '/connectors'
     | '/dashboard'
+    | '/hub'
     | '/login'
     | '/mcp'
     | '/reflect'
@@ -250,6 +261,7 @@ export interface FileRouteTypes {
     | '/capture'
     | '/connectors'
     | '/dashboard'
+    | '/hub'
     | '/login'
     | '/mcp'
     | '/reflect'
@@ -273,6 +285,7 @@ export interface RootRouteChildren {
   CaptureRoute: typeof CaptureRoute
   ConnectorsRoute: typeof ConnectorsRoute
   DashboardRoute: typeof DashboardRoute
+  HubRoute: typeof HubRoute
   LoginRoute: typeof LoginRoute
   McpRoute: typeof McpRoute
   ReflectRoute: typeof ReflectRoute
@@ -318,6 +331,13 @@ declare module '@tanstack/react-router' {
       path: '/connectors'
       fullPath: '/connectors'
       preLoaderRoute: typeof ConnectorsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/hub': {
+      id: '/hub'
+      path: '/hub'
+      fullPath: '/hub'
+      preLoaderRoute: typeof HubRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dashboard': {
@@ -441,6 +461,7 @@ const rootRouteChildren: RootRouteChildren = {
   CaptureRoute: CaptureRoute,
   ConnectorsRoute: ConnectorsRoute,
   DashboardRoute: DashboardRoute,
+  HubRoute: HubRoute,
   LoginRoute: LoginRoute,
   McpRoute: McpRoute,
   ReflectRoute: ReflectRoute,

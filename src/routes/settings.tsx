@@ -149,6 +149,16 @@ function SettingsPage() {
           </Button>
         </section>
         <section className="mt-4 rounded-xl border border-border bg-card p-5">
+          <h2 className="font-display text-xl">Model hub</h2>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Chat with Claude, GPT, Gemini and others from here. Each model gets its own branch, every chat is saved as a
+            memory in it, and each model only sees the branches you grant. In voice mode, say &ldquo;ask Claude to...&rdquo;.
+          </p>
+          <Button asChild className="mt-4 min-h-11" variant="outline">
+            <Link to="/hub">Open the model hub</Link>
+          </Button>
+        </section>
+        <section className="mt-4 rounded-xl border border-border bg-card p-5">
           <h2 className="font-display text-xl">Apps &amp; connectors</h2>
           <p className="mt-2 text-sm text-muted-foreground">
             Connect Google Drive, Gmail, Outlook and more. You can also let an AI agent or app (a browser agent, Claude,

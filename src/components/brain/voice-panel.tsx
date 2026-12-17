@@ -4,6 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { setUiSfxTalking } from "@/lib/nether-audio";
 import { askAssistant, setVoiceChoice, voiceIngest } from "@/lib/server/assistant";
+import { listHubAgents, sendHubMessage } from "@/lib/server/hub";
+import { parseModelTarget } from "@/lib/hub/voice-target";
 import { synthesizeSpeech, transcribeSpeech } from "@/lib/server/ai";
 import { recorderRecognizer } from "@/lib/voice-recorder";
 import { getGraph } from "@/lib/server/memories";
@@ -243,9 +245,31 @@ export function VoicePanel({
   const mobile =
     iosSingle || (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent));
 
+  // Connected models for "ask <model> ..." routing; refreshed at most once a minute, failures mean no routing.
+  const hubAgents = useRef<{ at: number; list: { id: string; displayName: string }[] }>({ at: 0, list: [] });
+  const hubChats = useRef<Record<string, string>>({});
+
   const turns = useMemo(
     () =>
       createTurnProcessor({
+        route: async (prompt) => {
+          try {
+            if (Date.now() - hubAgents.current.at > 60_000) {
+              const agents = await listHubAgents();
+              hubAgents.current = { at: Date.now(), list: agents.filter((a) => a.enabled) };
+            }
+            const target = parseModelTarget(prompt, hubAgents.current.list);
+            if (!target) return null;
+            const res = await sendHubMessage({
+              data: { agentId: target.agent.id, chatId: hubChats.current[target.agent.id] ?? null, text: target.text },
+            });
+            if (!res.ok) return res.error;
+            hubChats.current[target.agent.id] = res.chatId;
+            return res.reply;
+          } catch {
+            return null;
+          }
+        },
         ingest: (raw) => voiceIngest({ data: { transcript: raw } }),
         queue: (payload) => queueReview({ data: payload }),
         ask: (prompt) => askAssistant({ data: { prompt, voice: true } }),
