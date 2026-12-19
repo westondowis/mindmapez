@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { PageHeader } from "@/components/page-header";
 import { RequireAuth } from "@/components/require-auth";
+import { TagDuplicateReview } from "@/components/tag-duplicate-review";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -210,7 +211,9 @@ function TagsPage() {
       <div className="mx-auto max-w-3xl">
         <PageHeader kicker="More" title="Tagging system" action={<Button asChild variant="ghost" size="sm"><Link to="/settings">Back to More</Link></Button>} />
 
-        <div className="mb-5 rounded-xl border border-highlight/40 bg-card p-4 text-sm leading-relaxed text-muted-foreground" data-testid="tag-banner">
+        <TagDuplicateReview />
+
+        <div className="mb-5 mt-4 rounded-xl border border-highlight/40 bg-card p-4 text-sm leading-relaxed text-muted-foreground" data-testid="tag-banner">
           <p className="mb-1 flex items-center gap-2 font-medium text-foreground"><Tags className="size-4 text-highlight" /> How tags work</p>
           <p>
             <strong className="text-foreground">Primary tags</strong> are your core concepts: ones you lock in, or that show up in at least 5 items or 2 different branches.{" "}

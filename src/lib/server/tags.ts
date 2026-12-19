@@ -2,11 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { mergeSectors, normalizeSectorId, parseSectorOverrides } from "@/lib/brain";
 import { getSql, withTransaction } from "@/lib/db";
+import { duplicateSignature, findDuplicateGroups, type DuplicateGroup } from "@/lib/tag-duplicates";
 import { normalizeTagName, tagSlug, type TagTier } from "@/lib/tag-intel";
 import {
   backfillTags,
   ensureTag,
   mapTag,
+  mergeTagGroup,
   recomputeTags,
   saveConnectorTagGrants,
   syncTagGrants,
@@ -213,4 +215,46 @@ export const setConnectorTag = createServerFn({ method: "POST" })
     if (data.enabled) next.add(data.tagId);
     else next.delete(data.tagId);
     return saveConnectorTagGrants(withTransaction, context.userId, data.connectorId, [...next]);
+  });
+
+export type TagDuplicateGroup = DuplicateGroup<TagRow>;
+
+/** Groups of tags that look like the same tag spelled differently, excluding ones the user dismissed. */
+export const listTagDuplicates = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }): Promise<TagDuplicateGroup[]> => {
+    const sql = await getSql();
+    const [rows, dismissed] = await Promise.all([
+      sql<{ id: string; name: string; slug: string; tier: TagTier; is_manual_override: boolean; occurrence_count: number }>`
+        select * from tags where user_id = ${context.userId}
+      `,
+      sql<{ signature: string }>`select signature from tag_merge_dismissals where user_id = ${context.userId}`,
+    ]);
+    return findDuplicateGroups(rows.map(mapTag), dismissed.map((d) => d.signature));
+  });
+
+/** Merge the chosen spellings into the chosen primary. Only runs on an explicit user action. */
+export const mergeDuplicateTags = createServerFn({ method: "POST" })
+  .validator((input: { primaryId: string; mergeIds: string[] }) => ({
+    primaryId: String(input?.primaryId ?? ""),
+    mergeIds: Array.isArray(input?.mergeIds) ? input.mergeIds.map(String).slice(0, 50) : [],
+  }))
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) => withTransaction((sql) => mergeTagGroup(sql, context.userId, data.primaryId, data.mergeIds)));
+
+/** "Keep both": remember this exact set of spellings as intentional. A new variant brings the group back. */
+export const dismissTagDuplicates = createServerFn({ method: "POST" })
+  .validator((input: { tagIds: string[] }) => ({ tagIds: Array.isArray(input?.tagIds) ? input.tagIds.map(String).slice(0, 50) : [] }))
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) => {
+    const sql = await getSql();
+    const rows = await sql<{ name: string }>`
+      select name from tags where user_id = ${context.userId} and id = any(${data.tagIds}::text[])
+    `;
+    if (rows.length < 2) return { ok: false as const, error: "Those tags no longer exist." };
+    await sql`
+      insert into tag_merge_dismissals (user_id, signature) values (${context.userId}, ${duplicateSignature(rows)})
+      on conflict do nothing
+    `;
+    return { ok: true as const };
   });

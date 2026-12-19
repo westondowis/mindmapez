@@ -393,4 +393,86 @@ export async function tagRelations(sql: Sql, userId: string, tagId: string): Pro
   };
 }
 
+
+/**
+ * Merge spelling variants into one primary tag, inside the caller's transaction. Everything attached to a merged
+ * tag (memories, branches, sectors, connector tag grants) moves to the primary; memories' plain tag lists are
+ * rewritten to the primary's name; the merged tags are deleted. The primary keeps the strongest tier and lock.
+ */
+export async function mergeTagGroup(
+  sql: Sql,
+  userId: string,
+  primaryId: string,
+  mergeIds: string[],
+): Promise<{ ok: true; merged: number; name: string } | { ok: false; error: string }> {
+  const ids = [...new Set(mergeIds)].filter((id) => id && id !== primaryId);
+  if (!primaryId || !ids.length) return { ok: false, error: "Pick a primary tag and at least one tag to merge into it." };
+  const rows = await sql<DbTag>`
+    select * from tags where user_id = ${userId} and id = any(${[primaryId, ...ids]}::text[])
+  `;
+  const primary = rows.find((r) => r.id === primaryId);
+  const merged = rows.filter((r) => r.id !== primaryId);
+  if (!primary || merged.length !== ids.length) return { ok: false, error: "One of those tags no longer exists. Refresh and try again." };
+
+  // Links: copy to the primary (ignoring ones it already has); the originals go with the deleted tags.
+  await sql`
+    insert into tag_links (tag_id, user_id, target_type, target_id)
+    select ${primaryId}, user_id, target_type, target_id from tag_links
+     where user_id = ${userId} and tag_id = any(${ids}::text[])
+    on conflict do nothing
+  `;
+
+  // Memories keep a plain tag list for display; point it at the primary name without duplicates.
+  const mergedNames = new Set(merged.map((m) => m.name));
+  const mems = await sql<{ id: string; tags_json: string }>`
+    select distinct m.id, m.tags_json from tag_links l
+      join memories m on m.id = l.target_id and m.user_id = l.user_id
+     where l.user_id = ${userId} and l.target_type = 'memory' and l.tag_id = any(${[primaryId, ...ids]}::text[])
+  `;
+  for (const m of mems) {
+    let list: string[] = [];
+    try {
+      const parsed = JSON.parse(m.tags_json) as unknown;
+      list = Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      list = [];
+    }
+    const next: string[] = [];
+    for (const raw of list) {
+      const n = normalizeTagName(raw);
+      const out = mergedNames.has(n) ? primary.name : raw;
+      if (!next.some((x) => normalizeTagName(x) === normalizeTagName(out))) next.push(out);
+    }
+    if (!next.some((x) => normalizeTagName(x) === primary.name) && list.some((x) => mergedNames.has(normalizeTagName(x)))) next.push(primary.name);
+    await sql`update memories set tags_json = ${JSON.stringify(next)} where id = ${m.id} and user_id = ${userId}`;
+  }
+
+  // Connector tag grants follow the primary; a connector that already has one keeps just that one.
+  const affected = new Set<string>();
+  for (const id of ids) {
+    const gs = await sql<{ connector_id: string }>`
+      select connector_id from connector_tag_grants where user_id = ${userId} and tag_id = ${id} and revoked_at is null
+    `;
+    for (const g of gs) affected.add(g.connector_id);
+    await sql`
+      update connector_tag_grants set tag_id = ${primaryId}
+       where user_id = ${userId} and tag_id = ${id} and revoked_at is null
+         and connector_id not in (
+           select connector_id from connector_tag_grants where tag_id = ${primaryId} and revoked_at is null
+         )
+    `;
+  }
+
+  const tier: TagTier = primary.tier === "primary" || merged.some((m) => m.tier === "primary") ? "primary" : "secondary";
+  const manual = primary.is_manual_override || merged.some((m) => m.is_manual_override);
+  await sql`delete from tags where user_id = ${userId} and id = any(${ids}::text[])`;
+  await sql`update tags set tier = ${tier}, is_manual_override = ${manual}, updated_at = now() where id = ${primaryId} and user_id = ${userId}`;
+  await recomputeTags(sql, userId, [primaryId]);
+  for (const connectorId of affected) {
+    await syncTagGrants(sql, userId, connectorId);
+    await sql`update connectors set policy_version = policy_version + 1 where id = ${connectorId} and user_id = ${userId}`;
+  }
+  return { ok: true, merged: merged.length, name: primary.name };
+}
+
 export { mapTag };
