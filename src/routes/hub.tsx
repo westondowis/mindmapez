@@ -30,10 +30,10 @@ function HubRoute() {
 }
 
 const PROVIDERS = [
-  { id: "openai", label: "OpenAI", model: "gpt-4o" },
-  { id: "anthropic", label: "Anthropic (Claude)", model: "claude-sonnet-4-5" },
-  { id: "google", label: "Google (Gemini)", model: "gemini-2.0-flash" },
-  { id: "openai_compat", label: "Other (OpenAI-compatible)", model: "" },
+  { id: "openai", label: "OpenAI", model: "gpt-4o", keyUrl: "https://platform.openai.com/api-keys" },
+  { id: "anthropic", label: "Anthropic (Claude)", model: "claude-sonnet-4-5", keyUrl: "https://console.anthropic.com/settings/keys" },
+  { id: "google", label: "Google (Gemini)", model: "gemini-2.0-flash", keyUrl: "https://aistudio.google.com/apikey" },
+  { id: "openai_compat", label: "Other (OpenAI-compatible)", model: "", keyUrl: "" },
 ] as const;
 
 const WRITEBACK = [
@@ -209,6 +209,15 @@ function AddAgent({ onDone }: { onDone: (id: string) => void }) {
         <Input aria-label="Endpoint" placeholder="https://api.example.com/v1" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
       )}
       <Input aria-label="API key" type="password" autoComplete="off" placeholder="Provider API key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} />
+      {PROVIDERS.find((x) => x.id === provider)?.keyUrl && (
+        <p className="text-xs text-muted-foreground">
+          No key yet?{" "}
+          <a className="underline" href={PROVIDERS.find((x) => x.id === provider)!.keyUrl} target="_blank" rel="noopener noreferrer">
+            Create one on the provider's site
+          </a>
+          , then paste it here.
+        </p>
+      )}
       <select aria-label="Write-back" className="min-h-11 rounded-md border border-border bg-background px-2" value={writeback} onChange={(e) => setWriteback(e.target.value)}>
         {WRITEBACK.map((w) => (
           <option key={w.id} value={w.id}>
