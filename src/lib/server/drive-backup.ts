@@ -3,8 +3,10 @@ import { parseMindBackup, type MindBackup } from "@/lib/backup";
 import { authMiddleware } from "@/lib/auth/middleware";
 import { ConnectorType } from "@/lib/app-data";
 import { exportMind, importMind } from "@/lib/server/backup";
+import { backupFileName, parseBackupList, type BackupEntry } from "@/lib/drive-backup-core";
 
 const FILE_NAME = "MindMesh.json";
+const SAFE_FILE_ID = /^[A-Za-z0-9_-]{5,200}$/;
 
 type ToolResult = {
   ok: boolean;
@@ -92,10 +94,10 @@ async function overwrite(id: string, json: string): Promise<ToolResult> {
   return last;
 }
 
-async function createFile(json: string): Promise<ToolResult> {
+async function createFile(json: string, name: string = FILE_NAME): Promise<ToolResult> {
   const attempts: [string, Record<string, unknown>][] = [
-    ["google_drive_create_file", { name: FILE_NAME, content: json, mime_type: "application/json" }],
-    ["google_drive_create_file", { title: FILE_NAME, textContent: json, contentMimeType: "application/json" }],
+    ["google_drive_create_file", { name, content: json, mime_type: "application/json" }],
+    ["google_drive_create_file", { title: name, textContent: json, contentMimeType: "application/json" }],
   ];
   let last: ToolResult = { ok: false, data: null, errorMessage: "Could not create the Drive file." };
   for (const [name, args] of attempts) {
@@ -108,12 +110,26 @@ async function createFile(json: string): Promise<ToolResult> {
 }
 
 export const saveMindToDrive = createServerFn({ method: "POST" })
+  .validator((input: { asNewCopy?: boolean } | undefined) => input ?? {})
   .middleware([authMiddleware])
-  .handler(async () => {
+  .handler(async ({ data }) => {
     const backup = await exportMind();
     const json = JSON.stringify(backup);
     if (json.length > 900_000) {
       return { ok: false as const, error: "This mind is too large for one Drive file. Export the audio separately first." };
+    }
+    if (data.asNewCopy) {
+      // A timestamped copy keeps every earlier backup; nothing is overwritten.
+      const copy = await createFile(json, backupFileName(new Date()));
+      if (!copy.ok) {
+        return {
+          ok: false as const,
+          error: copy.errorMessage || "Google Drive did not accept the copy.",
+          loginRequired: Boolean(copy.loginRequired),
+          loginUrl: copy.loginUrl,
+        };
+      }
+      return { ok: true as const, fileId: createdId(copy.data) || "", created: true };
     }
     const located = await locateFile();
     if (located.blocked) {
@@ -140,20 +156,45 @@ export const saveMindToDrive = createServerFn({ method: "POST" })
     };
   });
 
-export const loadMindFromDrive = createServerFn({ method: "POST" })
+/** Lists MindMesh backups in Drive (the latest file and any saved copies), newest first. */
+export const listMindBackups = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async () => {
-    const located = await locateFile();
-    if (located.blocked) {
+    const result = await driveTool("google_drive_search", { q: "name contains 'MindMesh'", max_results: 25 });
+    if (!result.ok) {
       return {
         ok: false as const,
-        error: located.blocked.errorMessage || "Connect Google Drive to load.",
-        loginRequired: Boolean(located.blocked.loginRequired),
-        loginUrl: located.blocked.loginUrl,
+        error: result.errorMessage || "Could not list backups in Google Drive.",
+        loginRequired: Boolean(result.loginRequired),
+        loginUrl: result.loginUrl,
+        backups: [] as BackupEntry[],
       };
     }
-    if (!located.id) return { ok: false as const, error: "No MindMesh.json file is in Google Drive yet." };
-    const read = await driveTool("google_drive_read_file", { file_id: located.id, max_chars: 500000 });
+    return { ok: true as const, backups: parseBackupList(result.data) };
+  });
+
+export const loadMindFromDrive = createServerFn({ method: "POST" })
+  .validator((input: { fileId?: string } | undefined) => input ?? {})
+  .middleware([authMiddleware])
+  .handler(async ({ data }) => {
+    if (data.fileId !== undefined && !SAFE_FILE_ID.test(data.fileId)) {
+      return { ok: false as const, error: "That backup link is not valid. Refresh the list and try again." };
+    }
+    let fileId: string | null = data.fileId ?? null;
+    if (!fileId) {
+      const located = await locateFile();
+      if (located.blocked) {
+        return {
+          ok: false as const,
+          error: located.blocked.errorMessage || "Connect Google Drive to load.",
+          loginRequired: Boolean(located.blocked.loginRequired),
+          loginUrl: located.blocked.loginUrl,
+        };
+      }
+      fileId = located.id;
+    }
+    if (!fileId) return { ok: false as const, error: "No MindMesh.json file is in Google Drive yet." };
+    const read = await driveTool("google_drive_read_file", { file_id: fileId, max_chars: 500000 });
     if (!read.ok) {
       return {
         ok: false as const,
