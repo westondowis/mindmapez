@@ -256,12 +256,12 @@ export function VoicePanel({
           try {
             if (Date.now() - hubAgents.current.at > 60_000) {
               const agents = await listHubAgents();
-              hubAgents.current = { at: Date.now(), list: agents.filter((a) => a.enabled) };
+              hubAgents.current = { at: Date.now(), list: agents.filter((a) => a.enabled && a.capabilities.includes("voice")) };
             }
             const target = parseModelTarget(prompt, hubAgents.current.list);
             if (!target) return null;
             const res = await sendHubMessage({
-              data: { agentId: target.agent.id, chatId: hubChats.current[target.agent.id] ?? null, text: target.text },
+              data: { agentId: target.agent.id, chatId: hubChats.current[target.agent.id] ?? null, text: target.text, channel: "voice" },
             });
             if (!res.ok) return res.error;
             hubChats.current[target.agent.id] = res.chatId;

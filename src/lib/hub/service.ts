@@ -10,6 +10,7 @@ import type { ConnectorPrincipal } from "../connectors/types.ts";
 import type { Sql } from "../sql-template.ts";
 import { buildContextPack, composeSystem, titleFrom, trimTurns } from "./context-pack.ts";
 import { openKey, sealKey } from "./crypto.ts";
+import { allowsChannel, normalizeCapabilities, type HubCapability } from "./capabilities.ts";
 import { callProvider, isHubProvider, resolveBaseUrl, type HubProvider, type HubTurn } from "./providers.ts";
 
 export type Writeback = "auto" | "summary" | "review";
@@ -25,6 +26,7 @@ export type AgentSummary = {
   writeback: Writeback;
   enabled: boolean;
   chatCount: number;
+  capabilities: HubCapability[];
 };
 
 export type ChatSummary = {
@@ -57,6 +59,7 @@ type AgentRow = {
   writeback: string;
   enabled: boolean;
   credential_enc: string;
+  capabilities: string[] | null;
   policy_version: number;
   connector_status: string;
 };
@@ -73,6 +76,7 @@ function toSummary(r: AgentRow & { chat_count?: number }): AgentSummary {
     writeback: r.writeback as Writeback,
     enabled: r.enabled,
     chatCount: Number(r.chat_count ?? 0),
+    capabilities: normalizeCapabilities(r.capabilities) ?? ["chat"],
   };
 }
 
@@ -107,6 +111,8 @@ export type CreateAgentInput = {
   baseUrl?: string | null;
   apiKey: string;
   writeback?: string;
+  /** Channels this key may be used on ("chat", "voice"). Defaults to chat only. */
+  capabilities?: unknown;
   /** Visual sector for the agent's home branch; defaults to "insights". */
   sectorId?: string;
 };
@@ -130,6 +136,8 @@ export async function createAgent(
     return { ok: false, error: "That endpoint must be an https URL (and is required for custom providers)." };
   }
   const writeback = WRITEBACKS.includes(input.writeback ?? "") ? (input.writeback as Writeback) : "review";
+  const capabilities = normalizeCapabilities(input.capabilities);
+  if (!capabilities) return { ok: false, error: "Choose at least one use for this key (chat or voice)." };
   const sealed = await sealKey(apiKey, secret);
   const { token } = generateConnectorToken();
   const hash = await hashConnectorToken(token); // never revealed: an agent is only ever called by the server
@@ -150,9 +158,9 @@ export async function createAgent(
       values (${ids.connector}, ${userId}, 'model_agent', ${displayName}, ${hash}, ${"agent"})
     `;
     await sql`
-      insert into model_agents (id, user_id, connector_id, provider, model, base_url, display_name, home_branch_id, writeback, credential_enc)
+      insert into model_agents (id, user_id, connector_id, provider, model, base_url, display_name, home_branch_id, writeback, credential_enc, capabilities)
       values (${ids.agent}, ${userId}, ${ids.connector}, ${input.provider}, ${model}, ${baseUrl}, ${displayName},
-              ${ids.branch}, ${writeback}, ${sealed})
+              ${ids.branch}, ${writeback}, ${sealed}, ${`{${capabilities.join(",")}}`}::text[])
     `;
     return { ok: true as const };
   });
@@ -172,11 +180,16 @@ export async function updateAgent(
   sql: Sql,
   userId: string,
   agentId: string,
-  patch: { writeback?: string; enabled?: boolean; apiKey?: string },
+  patch: { writeback?: string; enabled?: boolean; apiKey?: string; capabilities?: unknown },
   secret: string | null,
 ): Promise<{ ok: boolean; error?: string }> {
   const a = await loadAgent(sql, userId, agentId);
   if (!a) return { ok: false, error: "Model not found." };
+  if (patch.capabilities !== undefined) {
+    const caps = normalizeCapabilities(patch.capabilities);
+    if (!caps) return { ok: false, error: "Choose at least one use for this key (chat or voice)." };
+    await sql`update model_agents set capabilities = ${`{${caps.join(",")}}`}::text[] where id = ${agentId} and user_id = ${userId}`;
+  }
   if (patch.writeback !== undefined) {
     if (!WRITEBACKS.includes(patch.writeback)) return { ok: false, error: "Unknown write-back policy." };
     await sql`update model_agents set writeback = ${patch.writeback} where id = ${agentId} and user_id = ${userId}`;
@@ -266,7 +279,7 @@ export async function sendMessage(
   deps: ConnectorDeps,
   userId: string,
   secret: string | null,
-  input: { agentId: string; chatId?: string | null; text: string },
+  input: { agentId: string; chatId?: string | null; text: string; channel?: HubCapability },
   fetchImpl?: typeof fetch,
 ): Promise<SendResult> {
   const text = (input.text ?? "").trim();
@@ -277,6 +290,10 @@ export async function sendMessage(
   const a = await loadAgent(sql, userId, input.agentId);
   if (!a || a.connector_status !== "active") return { ok: false, error: "Model not found." };
   if (!a.enabled) return { ok: false, error: `${a.display_name} is turned off.` };
+  const channel: HubCapability = input.channel ?? "chat";
+  if (!allowsChannel(normalizeCapabilities(a.capabilities), channel)) {
+    return { ok: false, error: `${a.display_name} is not set up for ${channel} use. Change its uses in the model hub.` };
+  }
   const apiKey = await openKey(a.credential_enc, secret);
   if (!apiKey) return { ok: false, error: "The saved API key can no longer be read. Enter it again." };
   const who = principalOf(a);

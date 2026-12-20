@@ -18,7 +18,7 @@ export const createHubAgent = createServerFn({ method: "POST" })
   .handler(async ({ context, data }) => hub.createAgent(await deps(), context.userId, hubSecret(), data));
 
 export const updateHubAgent = createServerFn({ method: "POST" })
-  .validator((input: { agentId: string; writeback?: string; enabled?: boolean; apiKey?: string }) => input)
+  .validator((input: { agentId: string; writeback?: string; enabled?: boolean; apiKey?: string; capabilities?: string[] }) => input)
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
     const { agentId, ...patch } = data;
@@ -41,7 +41,7 @@ export const getHubChat = createServerFn({ method: "GET" })
   .handler(async ({ context, data }) => hub.getChat(await getSql(), context.userId, data.chatId));
 
 export const sendHubMessage = createServerFn({ method: "POST" })
-  .validator((input: { agentId: string; chatId?: string | null; text: string }) => input)
+  .validator((input: { agentId: string; chatId?: string | null; text: string; channel?: "chat" | "voice" }) => input)
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => hub.sendMessage(await deps(), context.userId, hubSecret(), data));
 
