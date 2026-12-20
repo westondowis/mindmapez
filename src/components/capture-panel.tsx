@@ -23,6 +23,7 @@ import {
   type IngestItem,
 } from "@/lib/ingest";
 import { saveIngestItem } from "@/lib/digestion/client-save";
+import { saveConceptId } from "@/lib/branch-target";
 import { DatasetPreviewCard } from "@/components/digestion/dataset-preview-card";
 import { extractLink } from "@/lib/server/extract";
 import { playMemorySavedSfx } from "@/lib/nether-audio";
@@ -448,7 +449,7 @@ export function CapturePanel({
       tags,
       sourceUrl: sourceUrl.trim() || (isBareUrl(body) ? body.trim() : null),
       sourceKind,
-      conceptId: guide?.conceptId ?? target?.conceptId ?? null,
+      conceptId: saveConceptId(guide?.conceptId, target?.conceptId),
     };
   }
 
@@ -467,7 +468,7 @@ export function CapturePanel({
       tags,
       sourceUrl: item.sourceUrl,
       sourceKind: item.kind === "link" ? sourceKind : null,
-      conceptId: guide?.conceptId ?? target?.conceptId ?? null,
+      conceptId: saveConceptId(guide?.conceptId, target?.conceptId),
     };
   }
 
@@ -509,7 +510,7 @@ export function CapturePanel({
         const res =
           "item" in job
             ? await saveIngestItem(job.item, {
-                conceptId: guide?.conceptId ?? null,
+                conceptId: saveConceptId(guide?.conceptId, target?.conceptId),
                 tags,
                 emoji,
                 color,

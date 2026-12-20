@@ -8,6 +8,7 @@ import { organizeLocal } from "@/lib/organize";
 import { normalizeTags } from "@/lib/tags";
 import { isBlockedTag, normalizeTagName } from "@/lib/tag-intel";
 import { autoTagText, syncMemoryTags } from "@/lib/tags-core";
+import { linkTargetsFor } from "@/lib/branch-target";
 import { llmChat, organizeMemory, suggestTags, transcribeAudio } from "./ai";
 import { cacheDocumentDigest, documentForDigest, parseDigestReply, saveArtifactStateCore } from "@/lib/digestion/artifact-store";
 import { inlineMediaOrNull, validateViewerFields, type JsonObject, type ViewerType } from "@/lib/digestion/viewer-types";
@@ -240,12 +241,9 @@ export async function createMemoryForUser(sql: Sql, userId: string, data: Create
             where id = ${data.conceptId} and user_id = ${context.userId}
           `
         : [];
-      // A pinned memory is linked by the branch's stable id, never re-resolved by name
-      // (name lookup could file it under a different, same-named branch).
-      const conceptsToLink: { id?: string; name: string; kind: string }[] =
-        pinned[0]
-          ? [{ id: pinned[0].id, name: pinned[0].name, kind: pinned[0].kind }]
-          : organized.concepts;
+      // An explicit branch is linked by its stable id only: never promoted to a parent, never re-resolved by name.
+      // Automatic filing is used only when no branch was chosen (see linkTargetsFor).
+      const conceptsToLink = linkTargetsFor(data.conceptId, pinned[0] ?? null, organized.concepts);
 
       for (const concept of conceptsToLink) {
         let conceptId = concept.id;
