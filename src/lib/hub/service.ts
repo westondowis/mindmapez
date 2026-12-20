@@ -11,6 +11,7 @@ import type { Sql } from "../sql-template.ts";
 import { buildContextPack, composeSystem, titleFrom, trimTurns } from "./context-pack.ts";
 import { openKey, sealKey } from "./crypto.ts";
 import { allowsChannel, normalizeCapabilities, type HubCapability } from "./capabilities.ts";
+import { buildListModelsRequest, parseModelIds, pickChatModel } from "./models.ts";
 import { callProvider, isHubProvider, resolveBaseUrl, type HubProvider, type HubTurn } from "./providers.ts";
 
 export type Writeback = "auto" | "summary" | "review";
@@ -117,23 +118,46 @@ export type CreateAgentInput = {
   sectorId?: string;
 };
 
+/** Lists the models a key can use and picks a chat-capable one. Errors never include the key. */
+export async function discoverModel(
+  t: { provider: HubProvider; baseUrl: string | null; apiKey: string },
+  fetchImpl: typeof fetch = fetch,
+): Promise<{ ok: true; model: string } | { ok: false; error: string }> {
+  const req = buildListModelsRequest(t);
+  if (!req) return { ok: false, error: "Enter the endpoint and key first." };
+  try {
+    const res = await fetchImpl(req.url, { headers: req.headers, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) return { ok: false, error: `This key could not list its models (HTTP ${res.status}). Check the key, or enter a model id.` };
+    const model = pickChatModel(parseModelIds(t.provider, await res.json()));
+    return model ? { ok: true, model } : { ok: false, error: "This key lists no chat model. Enter a model id." };
+  } catch {
+    return { ok: false, error: "Could not reach the provider to list models. Enter a model id." };
+  }
+}
+
 export async function createAgent(
   deps: ConnectorDeps,
   userId: string,
   secret: string | null,
   input: CreateAgentInput,
+  fetchImpl?: typeof fetch,
 ): Promise<{ ok: true; agent: AgentSummary } | { ok: false; error: string }> {
   const displayName = (input.displayName ?? "").trim().slice(0, 60);
-  const model = (input.model ?? "").trim().slice(0, 120);
+  let model = (input.model ?? "").trim().slice(0, 120);
   const apiKey = (input.apiKey ?? "").trim();
   if (!displayName) return { ok: false, error: "Give the model a name." };
   if (!isHubProvider(input.provider)) return { ok: false, error: "Pick a provider." };
-  if (!model) return { ok: false, error: "Enter the model id." };
   if (apiKey.length < 8 || apiKey.length > 400) return { ok: false, error: "Enter the provider API key." };
   if (!secret) return { ok: false, error: "The server has no secret configured for sealing API keys (set HUB_KEY_SECRET)." };
   const baseUrl = input.baseUrl?.trim() || null;
   if (!resolveBaseUrl({ provider: input.provider, baseUrl })) {
     return { ok: false, error: "That endpoint must be an https URL (and is required for custom providers)." };
+  }
+  if (!model) {
+    // A key does not name a model; ask the provider which ones this key may use and pick a chat model.
+    const found = await discoverModel({ provider: input.provider, baseUrl, apiKey }, fetchImpl);
+    if (!found.ok) return found;
+    model = found.model;
   }
   const writeback = WRITEBACKS.includes(input.writeback ?? "") ? (input.writeback as Writeback) : "review";
   const capabilities = normalizeCapabilities(input.capabilities);

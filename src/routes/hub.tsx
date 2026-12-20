@@ -218,7 +218,7 @@ function AddAgent({ onDone }: { onDone: (id: string) => void }) {
         ))}
       </select>
       <Input aria-label="Name" placeholder="Name (for example Claude)" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />
-      <Input aria-label="Model id" placeholder="Model id (from the provider's model list)" value={model} onChange={(e) => setModel(e.target.value)} />
+      <Input aria-label="Model id" placeholder="Model id (optional: leave blank to use one your key allows)" value={model} onChange={(e) => setModel(e.target.value)} />
       {preset.provider === "openai_compat" && (
         <Input aria-label="Endpoint" placeholder="https://api.example.com/v1" value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} />
       )}
