@@ -21,7 +21,9 @@ import {
   isRichItem,
   MAX_MEDIA_BYTES,
   type IngestItem,
+  ingestFile,
 } from "@/lib/ingest";
+import { isHtmlDocument, unwrapCodeFence } from "@/lib/html-paste";
 import { saveIngestItem } from "@/lib/digestion/client-save";
 import { saveConceptId } from "@/lib/branch-target";
 import { DatasetPreviewCard } from "@/components/digestion/dataset-preview-card";
@@ -472,7 +474,29 @@ export function CapturePanel({
     };
   }
 
+  /** A pasted HTML page is saved as an interactive app in the brain, on the branch being viewed. */
+  async function saveHtmlApp(html: string) {
+    const item = await ingestFile(new File([html], "pasted-app.html", { type: "text/html" }));
+    const res = await saveIngestItem(item, {
+      conceptId: saveConceptId(guide?.conceptId, target?.conceptId),
+      tags,
+      emoji,
+      color,
+    });
+    if (!res.ok) {
+      toast.error("Could not save that app.");
+      return;
+    }
+    toast.success("Saved. Open it in the brain to run it.");
+    onCreated?.(res.memoryId);
+  }
+
   function submit() {
+    const pastedApp = unwrapCodeFence(body.trim());
+    if (isHtmlDocument(pastedApp)) {
+      void saveHtmlApp(pastedApp);
+      return;
+    }
     if (mode === "link" || isBareUrl(body) || isBareUrl(sourceUrl)) {
       const url = sourceUrl.trim() || body.trim();
       if (!title.trim() && url && !pull.data) {
