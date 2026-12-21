@@ -292,12 +292,8 @@ export function VoicePanel({
         {
           connect: (events) => {
             const { capabilities: config, sector, branch, voice } = live.current;
-            const browser = window.SpeechRecognition || window.webkitSpeechRecognition;
-            recorderMode.current =
-              !!config?.recorder &&
-              (mobile || !browser || !!config.realtime) &&
-              typeof MediaRecorder !== "undefined" &&
-              !!navigator.mediaDevices?.getUserMedia;
+            // Dictation uses the browser's built-in speech engine only. No server or model transcription.
+            recorderMode.current = false;
             if (
               !config?.realtime ||
               typeof RTCPeerConnection === "undefined" ||

@@ -351,7 +351,9 @@ export class VoiceSession {
           if (this.text()) this.commit();
           else if (rec?.waitsForReady)
             this.captureFailure(
-              "Dictation stopped (" + (code || "unknown error") + "). Tap to retry.",
+              code === "network"
+                ? "The browser's speech service couldn't be reached. Check your connection and tap to retry."
+                : "Dictation stopped (" + (code || "unknown error") + "). Tap to retry.",
             );
           else this.toIdle();
         },
