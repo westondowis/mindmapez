@@ -589,17 +589,27 @@ function KeepVisible({ nodeId, panelPx }: { nodeId: string | null; panelPx: numb
 
 /** React Flow fits once on mount. Fit again after rotation, keyboard or header
  * changes and after adding a node, without resetting the user's pan on ordinary selection or drag. */
-function FitOnResize({ holdRef }: { holdRef: { current: string | null } }) {
+function FitOnResize({ holdRef, viewKey }: { holdRef: { current: string | null }; viewKey: string }) {
   const width = useStore(s => s.width);
   const height = useStore(s => s.height);
   const flow = useReactFlow();
-  const count = useStore(s => s.nodes.length);
   const ready = useNodesInitialized();
+  const lastKey = useRef<string | null>(null);
+  const lastSize = useRef("");
+  const pending = useRef<number | null>(null);
   useEffect(() => {
-    // A view change may invalidate measurements between scheduling and the next
-    // paint. Re-schedule on readiness even if the outer dimensions stayed equal.
-    if (!ready || !width || !height || !count) return;
-    const id = requestAnimationFrame(() => {
+    // Fit only when the user navigates to another sector/branch or the canvas really resizes.
+    // Selecting, zooming or re-measuring nodes must never reset the user's zoom.
+    if (!ready || !width || !height) return;
+    const size = `${width}x${height}`;
+    const navigated = lastKey.current !== viewKey;
+    const resized = lastSize.current !== size;
+    if (!navigated && !resized) return;
+    lastKey.current = viewKey;
+    lastSize.current = size;
+    if (pending.current !== null) cancelAnimationFrame(pending.current);
+    pending.current = requestAnimationFrame(() => {
+      pending.current = null;
       const enteredId = holdRef.current;
       if (enteredId) {
         // Entering a branch while zoomed in: keep the user's zoom and centre on the branch they just opened.
@@ -610,8 +620,7 @@ function FitOnResize({ holdRef }: { holdRef: { current: string | null } }) {
       }
       void flow.fitView({ padding: 0.18 });
     });
-    return () => cancelAnimationFrame(id);
-  }, [flow, width, height, count, ready, holdRef]);
+  }, [flow, width, height, ready, viewKey, holdRef]);
   return null;
 }
 
@@ -1404,7 +1413,7 @@ export function MeshCanvas({
           deleteKeyCode={null}
         >
           <Background variant={BackgroundVariant.Dots} gap={28} size={1} color="rgb(136 187 216 / 18%)" />
-          {!searchFocus && <FitOnResize holdRef={zoomHold} />}
+          {!searchFocus && <FitOnResize holdRef={zoomHold} viewKey={`${sectorId}|${branchId}`} />}
           <SearchFocus target={searchFocus} />
           <ViewportProbe target={viewportRef} />
           <KeepVisible nodeId={detail.expanded ? detail.branchId : null} panelPx={panelPx} />
