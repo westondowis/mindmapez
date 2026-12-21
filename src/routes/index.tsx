@@ -33,6 +33,7 @@ function Home() {
 function MeshPage() {
   const { focus, focusType } = Route.useSearch();
   const [openId, setOpenId] = useState<string | null>(null);
+  const [openEdit, setOpenEdit] = useState(false);
   const [guidePick, setGuidePick] = useState<string | null>(null);
   const q = useQuery({ queryKey: ["graph"], queryFn: () => getGraph() });
   const touring = Boolean(q.data && !q.data.onboarded);
@@ -63,7 +64,8 @@ function MeshPage() {
             <MeshCanvas
               searchTarget={focus && focusType ? { id: focus, type: focusType } : undefined}
               graph={q.data}
-              onSelectMemory={setOpenId}
+              onSelectMemory={(id: string) => { setOpenEdit(false); setOpenId(id); }}
+              onEditMemory={(id: string) => { setOpenEdit(true); setOpenId(id); }}
               onDismissMemory={() => setOpenId(null)}
               guide={touring}
               spotlightId={touring ? ((guidePick as BrainSectorId | null) ?? "frontal") : null}
@@ -72,7 +74,12 @@ function MeshPage() {
           </div>
         )}
         {openId && !touring ? (
-          <MemorySheet memoryId={openId} onClose={() => setOpenId(null)} />
+          <MemorySheet
+            key={`${openId}-${openEdit ? "edit" : "view"}`}
+            memoryId={openId}
+            startEditing={openEdit}
+            onClose={() => { setOpenEdit(false); setOpenId(null); }}
+          />
         ) : null}
         {q.data && touring ? (
           <Walkthrough graph={q.data} pickedId={guidePick} onDone={() => void q.refetch()} />

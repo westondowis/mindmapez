@@ -19,9 +19,12 @@ import { MemoryViewer } from "@/components/digestion/memory-viewer";
 export function MemorySheet({
   memoryId,
   onClose,
+  startEditing = false,
 }: {
   memoryId: string;
   onClose: () => void;
+  /** Open straight into edit mode (used by the mesh popover's Edit action). */
+  startEditing?: boolean;
 }) {
   const qc = useQueryClient();
   const q = useQuery({
@@ -32,7 +35,7 @@ export function MemorySheet({
   const [title, setTitle] = useState<string | null>(null);
   const [body, setBody] = useState<string | null>(null);
   const [overview, setOverview] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState(startEditing);
   const titleValue = title ?? m?.title ?? "";
   const bodyValue = body ?? m?.body ?? "";
   const overviewValue = overview ?? m?.aiSummary ?? "";

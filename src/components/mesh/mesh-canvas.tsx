@@ -589,7 +589,7 @@ function KeepVisible({ nodeId, panelPx }: { nodeId: string | null; panelPx: numb
 
 /** React Flow fits once on mount. Fit again after rotation, keyboard or header
  * changes and after adding a node, without resetting the user's pan on ordinary selection or drag. */
-function FitOnResize() {
+function FitOnResize({ holdRef }: { holdRef: { current: string | null } }) {
   const width = useStore(s => s.width);
   const height = useStore(s => s.height);
   const flow = useReactFlow();
@@ -599,9 +599,19 @@ function FitOnResize() {
     // A view change may invalidate measurements between scheduling and the next
     // paint. Re-schedule on readiness even if the outer dimensions stayed equal.
     if (!ready || !width || !height || !count) return;
-    const id = requestAnimationFrame(() => { void flow.fitView({ padding: 0.18 }); });
+    const id = requestAnimationFrame(() => {
+      const enteredId = holdRef.current;
+      if (enteredId) {
+        // Entering a branch while zoomed in: keep the user's zoom and centre on the branch they just opened.
+        holdRef.current = null;
+        const node = flow.getNode(enteredId);
+        if (node) void flow.setCenter(node.position.x, node.position.y, { zoom: flow.getZoom(), duration: 260 });
+        return;
+      }
+      void flow.fitView({ padding: 0.18 });
+    });
     return () => cancelAnimationFrame(id);
-  }, [flow, width, height, count, ready]);
+  }, [flow, width, height, count, ready, holdRef]);
   return null;
 }
 
@@ -622,6 +632,7 @@ function SearchFocus({ target }: { target: { id: string; request: number } | nul
 export function MeshCanvas({
   graph,
   onSelectMemory,
+  onEditMemory,
   onDismissMemory,
   forceFilter,
   touring = false,
@@ -633,6 +644,8 @@ export function MeshCanvas({
   searchTarget?: SearchTarget;
   graph: GraphPayload;
   onSelectMemory: (id: string) => void;
+  /** Edit from the memory popover: opens the sheet already in edit mode. Falls back to onSelectMemory. */
+  onEditMemory?: (id: string) => void;
   /** Pane (empty canvas) click: close any memory detail/edit UI. */
   onDismissMemory?: () => void;
   forceFilter?: string | null;
@@ -678,7 +691,20 @@ export function MeshCanvas({
   const [mounted, setMounted] = useState(false);
   const onSelectRef = useRef(onSelectMemory);
   onSelectRef.current = onSelectMemory;
-  const editMemory = useCallback((id: string) => onSelectRef.current(id), []);
+  const onEditRef = useRef(onEditMemory);
+  onEditRef.current = onEditMemory;
+  // Close the floating memory popover before the sheet opens, so it never covers the edit form.
+  const editMemory = useCallback((id: string) => {
+    setOpenMemoryId(null);
+    (onEditRef.current ?? onSelectRef.current)(id);
+  }, []);
+  // Set when the user enters a branch by double-tap. The next fit keeps the current zoom and centres on that branch.
+  const zoomHold = useRef<string | null>(null);
+  const holdZoomFor = useCallback((id: string) => {
+    zoomHold.current = id;
+    // Drop the hold if no re-layout follows, so a later unrelated change still fits normally.
+    window.setTimeout(() => { if (zoomHold.current === id) zoomHold.current = null; }, 1200);
+  }, []);
   const dismissMemory = useCallback(() => setOpenMemoryId(null), []);
   useEffect(() => setMounted(true), []);
   useEffect(() => lockBranchViewport(document), []);
@@ -1328,6 +1354,7 @@ export function MeshCanvas({
               setDetailBranchId(null);
               setSelectedId(concept.id);
               setSectorId(concept.sectorId);
+              holdZoomFor(concept.id);
               setBranchId(concept.id);
               setExpanded((s) => new Set(s).add(concept.id));
               return;
@@ -1349,6 +1376,7 @@ export function MeshCanvas({
             playPortalWarpSfx();
             setSelectedId(concept.id);
             setSectorId(concept.sectorId);
+            holdZoomFor(concept.id);
             setBranchId(concept.id);
             setExpanded((s) => new Set(s).add(concept.id));
           }}
@@ -1376,7 +1404,7 @@ export function MeshCanvas({
           deleteKeyCode={null}
         >
           <Background variant={BackgroundVariant.Dots} gap={28} size={1} color="rgb(136 187 216 / 18%)" />
-          {!searchFocus && <FitOnResize />}
+          {!searchFocus && <FitOnResize holdRef={zoomHold} />}
           <SearchFocus target={searchFocus} />
           <ViewportProbe target={viewportRef} />
           <KeepVisible nodeId={detail.expanded ? detail.branchId : null} panelPx={panelPx} />
