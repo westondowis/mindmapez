@@ -241,6 +241,8 @@ export function VoicePanel({
   const interrupt = useRef<() => void>(() => {});
   const mic = useMemo(() => new VoiceMic(() => interrupt.current()), []);
   const recorderMode = useRef(false);
+  // Set when the browser's speech service is unreachable (error "network"). The next tap then uses server transcription.
+  const speechNetworkDown = useRef(false);
   const iosSingle = useMemo(() => isIOSWebKit(), []);
   const mobile =
     iosSingle || (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent));
@@ -295,7 +297,7 @@ export function VoicePanel({
             const browser = window.SpeechRecognition || window.webkitSpeechRecognition;
             recorderMode.current =
               !!config?.recorder &&
-              (mobile || !browser || !!config.realtime) &&
+              (mobile || !browser || !!config.realtime || speechNetworkDown.current) &&
               typeof MediaRecorder !== "undefined" &&
               !!navigator.mediaDevices?.getUserMedia;
             if (
@@ -357,7 +359,13 @@ export function VoicePanel({
             // WebKit dictation cannot share its input with a failed RTC connection.
             if (mic.inUse) mic.release();
             setAudioSession("play-and-record");
-            return browserRecognizer(o, ev);
+            return browserRecognizer(o, {
+              ...ev,
+              onError: (code) => {
+                if (code === "network") speechNetworkDown.current = true;
+                ev.onError(code);
+              },
+            });
           },
           process: turns.process,
           cancelSpeech: () => {
