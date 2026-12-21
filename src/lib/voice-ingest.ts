@@ -103,7 +103,9 @@ export function createTurnProcessor(deps: TurnDeps) {
       }
     }
     const remember = clean.match(/^(remember|save|add a memory|note that|i want to remember)\s+(.+)/i);
-    const note = remember?.[2] ?? (clean.split(/\s+/).length > 18 ? clean : null);
+    // "Remind me ..." and "don't forget ..." are notes too, so they go to the review draft, not the assistant.
+    const reminder = /^(remind me|don'?t forget|make a note)\b/i.test(clean);
+    const note = remember?.[2] ?? (reminder ? clean : clean.split(/\s+/).length > 18 ? clean : null);
     if (note) {
       draft.push(note);
       void deps.record?.(bargeIn, extractKeywords(note))?.catch?.(() => {});
