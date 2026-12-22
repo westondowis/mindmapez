@@ -55,6 +55,8 @@ export type SessionPorts = {
 export type SessionOptions = {
   /** Quiet time after speech before a desktop thought is sent. */
   silenceMs: number;
+  /** Diagnostic trace of every step (taps, phase changes, engine events). Shown in the voice panel. */
+  onLog?: (line: string) => void;
   isHeld?: () => boolean;
   pauseFor?: (text: string, interim: boolean) => number;
   onEngine?: (mode: "realtime" | "fallback") => void;
@@ -121,6 +123,7 @@ export class VoiceSession {
 
   private setPhase(p: Phase) {
     if (this.phase === p) return;
+    this.opts.onLog?.(`phase ${this.phase} -> ${p}`);
     this.phase = p;
     if (p === "error" || (p === "idle" && !this.active)) this.ports.release?.();
     this.opts.onPhase(p);
@@ -242,7 +245,11 @@ export class VoiceSession {
 
   /** Begin one listening turn. Call synchronously from a tap on iOS (auto = continuous re-open without a tap). */
   start(auto = false) {
-    if (this.rtc || this.phase === "thinking" || this.phase === "speaking") return;
+    this.opts.onLog?.(`start auto=${auto} phase=${this.phase}`);
+    if (this.rtc || this.phase === "thinking" || this.phase === "speaking") {
+      this.opts.onLog?.(`start ignored: rtc=${!!this.rtc} phase=${this.phase}`);
+      return;
+    }
     if (this.phase === "error") {
       this.turn++;
       this.ports.cancelSpeech();
@@ -277,6 +284,7 @@ export class VoiceSession {
       if (!current()) return;
       clearTimeout(this.readyTimer);
       this.openedAt = Date.now();
+      this.opts.onLog?.("engine ready");
       if (this.phase === "connecting") this.setPhase("listening");
     };
     const rec = this.ports.createRecognizer(
@@ -317,6 +325,7 @@ export class VoiceSession {
             this.timer = setTimeout(() => gen === this.gen && this.commit(), this.delay());
         },
         onEnd: () => {
+          this.opts.onLog?.(`engine ended current=${current()}`);
           if (current()) this.ended(gen);
         },
         onActivity: (active) => {
@@ -327,6 +336,7 @@ export class VoiceSession {
           if (active) this.clearTimer(); // still talking: never send a half-spoken thought
         },
         onError: (code) => {
+          this.opts.onLog?.(`engine error ${code ?? "unknown"} current=${current()}`);
           if (!current()) return;
           if (code === "not-allowed" || code === "service-not-allowed") {
             if (this.autoOpened && !rec?.waitsForReady) return this.toIdle();
@@ -380,6 +390,7 @@ export class VoiceSession {
       }, 30000);
     }
     try {
+      this.opts.onLog?.("engine start()");
       rec.start();
     } catch {
       if (this.opts.isContinuous() && rec.waitsForReady) this.ended(gen);
@@ -473,6 +484,7 @@ export class VoiceSession {
 
   /** Tap on the main button: stops a live capture (sending only real text) or starts one. */
   tap() {
+    this.opts.onLog?.(`tap in phase=${this.phase} rtc=${!!this.rtc} recording=${this.recording}`);
     if (this.phase === "listening" && this.opts.isContinuous() && (this.duplex || this.rtc))
       return this.stop();
     if (this.rtc) {
@@ -498,6 +510,7 @@ export class VoiceSession {
 
   private commit() {
     const text = this.text();
+    this.opts.onLog?.(`commit chars=${text.length}`);
     if (!text) return this.toIdle();
     if (this.duplex && this.opts.isContinuous() && !this.sendOnEnd) {
       this.clearTimer();
@@ -514,6 +527,7 @@ export class VoiceSession {
     const turn = ++this.turn;
     this.ports.process(text).then(
       (reply) => {
+        this.opts.onLog?.(`reply: ${reply.slice(0, 60)}`);
         if (turn === this.turn) this.say(reply, turn, false);
       },
       (err: unknown) => {

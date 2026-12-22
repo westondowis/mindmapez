@@ -1,7 +1,7 @@
 import { ChevronDown, Mic, Volume2 } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { setUiSfxTalking } from "@/lib/nether-audio";
 import { askAssistant, setVoiceChoice, voiceIngest } from "@/lib/server/assistant";
 import { listHubAgents, sendHubMessage } from "@/lib/server/hub";
@@ -200,6 +200,14 @@ export function VoicePanel({
   const listeningSince = useRef(0);
   const [phase, setPhase] = useState<Phase>("idle");
   const [line, setLine] = useState("");
+  // Diagnostic trace shown in the panel. A fresh page load starts it empty.
+  const [diag, setDiag] = useState<string[]>([]);
+  const logDiag = useCallback(
+    (entry: string) =>
+      setDiag((d) => [...d.slice(-59), `${new Date().toLocaleTimeString("en-US", { hour12: false })} ${entry}`]),
+    [],
+  );
+  useEffect(() => logDiag("panel mounted (page loaded)"), [logDiag]);
   const [reply, setReply] = useState("");
   const [continuous, setContinuous] = useState(true);
   const live = useRef({
@@ -425,6 +433,7 @@ export function VoicePanel({
             bargedIn.current = true;
           },
           iosSingle,
+          onLog: logDiag,
           isContinuous: () => live.current.continuous,
           onPhase: (next) => {
             if (next === "listening") listeningSince.current = performance.now();
@@ -439,7 +448,7 @@ export function VoicePanel({
           },
         },
       ),
-    [turns, iosSingle, mobile, mic, qc, glow],
+    [turns, iosSingle, mobile, mic, qc, glow, logDiag],
   );
   interrupt.current = () => session.suspend();
 
@@ -766,6 +775,19 @@ export function VoicePanel({
           Review {pending} pending note{pending === 1 ? "" : "s"} →
         </Link>
       ) : null}
+      <details data-testid="voice-diagnostics" className="mt-3 text-[10px] text-white/55">
+        <summary className="cursor-pointer select-none">Diagnostics ({diag.length})</summary>
+        <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-white/5 p-2 font-mono leading-snug">
+          {diag.length ? diag.join("\n") : "No events yet."}
+        </pre>
+        <button
+          type="button"
+          className="mt-1 rounded border border-white/20 px-2 py-0.5 text-white/75"
+          onClick={() => void navigator.clipboard?.writeText(diag.join("\n")).catch(() => {})}
+        >
+          Copy log
+        </button>
+      </details>
       {line ? <p className="mt-2 text-[11px] text-white/60">You: {line}</p> : null}
       {reply ? (
         <p className="mt-1 flex items-start gap-1 text-[12px] leading-snug">
