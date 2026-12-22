@@ -4,6 +4,9 @@ import { BARGE_MIN_WORDS, wordCount } from "./voice.ts";
 export type Phase =
   "idle" | "connecting" | "interrupted" | "listening" | "thinking" | "speaking" | "error";
 
+/** Shown when speech was sent or finished but no words came back: the state is kept and recoverable, never a silent reset. */
+export const NO_SPEECH_MESSAGE = "I didn't catch that. Tap to try again.";
+
 export type RecognizerEvents = {
   onResult: (results: { text: string; final: boolean }[]) => void;
   onEnd: () => void;
@@ -22,6 +25,8 @@ export type Recognizer = {
   /** Keep the capture alive across a reply and forget the completed turn's results. */
   nextTurn?: () => void;
   waitsForReady?: boolean;
+  /** True when the engine starts its next utterance by itself after a reply (recorder capture). Browser engines on iOS need a tap. */
+  resumes?: boolean;
 };
 
 export type RealtimeEvents = {
@@ -68,6 +73,8 @@ export type SessionOptions = {
   restartMs?: number;
   /** Cool-down after a recognizer is aborted before the next one may start (browsers fail a start that races an abort). */
   gapMs?: number;
+  /** Audio-route settle before the next capture opens after the assistant's voice ends (iOS: about 220 ms). */
+  settleMs?: number;
   /** Restarts allowed in a row with nothing heard before the session gives up and idles. */
   maxIdleRestarts?: number;
   /** Decides whether text heard while the assistant speaks is the user (true) or the speaker's own echo (false). */
@@ -112,6 +119,12 @@ export class VoiceSession {
   /** True when this turn was opened without a tap (continuous mode); a blocked mic then falls back to idle, not an error. */
   private autoOpened = false;
   private spoken = "";
+  /** Speech was heard in this turn (a recorder chunk or a non-empty result). Silence after it is a failure to report, not a reset. */
+  private heardSpeech = false;
+  /** The engine of the current capture starts its next utterance by itself (see Recognizer.resumes). */
+  private engineResumes = false;
+  /** The cool-down in progress is the audio-route settle after the assistant's voice (not a barge-in or abort gap). */
+  private settling = false;
 
   private ports: SessionPorts;
   private opts: SessionOptions;
@@ -152,18 +165,23 @@ export class VoiceSession {
     } catch {
       /* already ended */
     }
-    const gap = this.opts.gapMs ?? 0;
-    if (gap > 0) {
-      this.cooling = true;
-      if (this.coolTimer) clearTimeout(this.coolTimer);
-      this.coolTimer = setTimeout(() => {
-        this.coolTimer = null;
-        this.cooling = false;
-        const open = this.pendingOpen;
-        this.pendingOpen = null;
-        open?.();
-      }, gap);
-    }
+    this.cooldown(this.opts.gapMs ?? 0);
+  }
+
+  /** Hold the next recognizer back for `ms` (a start racing an abort, or an audio route still settling, fails). */
+  private cooldown(ms: number, settle = false) {
+    if (ms <= 0) return;
+    this.cooling = true;
+    this.settling = settle;
+    if (this.coolTimer) clearTimeout(this.coolTimer);
+    this.coolTimer = setTimeout(() => {
+      this.coolTimer = null;
+      this.cooling = false;
+      this.settling = false;
+      const open = this.pendingOpen;
+      this.pendingOpen = null;
+      open?.();
+    }, ms);
   }
 
   /** Run `open` now, or as soon as the previous recognizer's cool-down is over. */
@@ -174,6 +192,11 @@ export class VoiceSession {
 
   private holding() {
     return this.opts.restartMs !== undefined && this.active;
+  }
+
+  /** Speech was heard (or a single-turn capture ran for a while) yet no words came back: report it, never reset silently. */
+  private needsRecovery() {
+    return this.heardSpeech || (!this.opts.isContinuous() && Date.now() - this.openedAt > 1500);
   }
 
   private text() {
@@ -271,7 +294,10 @@ export class VoiceSession {
     this.recording = false;
     this.sendOnEnd = false;
     this.duplex = false;
-    if (this.cooling) this.setPhase(this.autoOpened ? "listening" : "connecting");
+    this.heardSpeech = false;
+    // A barge-in or continuous re-open keeps showing "Listening" through its short cool-down.
+    // The audio-route settle after a reply does not: the mic is not open yet, so show "Connecting".
+    if (this.cooling) this.setPhase(this.autoOpened && !this.settling ? "listening" : "connecting");
     this.whenReady(() => this.openRecognizer(gen));
   }
 
@@ -318,6 +344,7 @@ export class VoiceSession {
             .trim();
           const t = this.text();
           if (t) this.idleRestarts = 0;
+          if (t) this.heardSpeech = true;
           this.opts.onLine?.(t);
           // Only a full silence window of quiet ends the thought; partials just re-arm the timer.
           this.clearTimer();
@@ -333,6 +360,7 @@ export class VoiceSession {
           if (active && this.duplex) this.resumeInput();
           if (!live()) return;
           this.recording = active;
+          if (active) this.heardSpeech = true;
           if (active) this.clearTimer(); // still talking: never send a half-spoken thought
         },
         onError: (code) => {
@@ -377,6 +405,7 @@ export class VoiceSession {
       return;
     }
     this.rec = rec;
+    this.engineResumes = !!rec.resumes;
     // iOS ends the browser recognizer after each utterance and cannot keep one open across turns.
     this.duplex = !!rec.nextTurn && this.opts.isContinuous() && !this.opts.iosSingle;
     this.openedAt = Date.now();
@@ -439,6 +468,7 @@ export class VoiceSession {
     if (!keepGoing) {
       this.clearTimer();
       if (t) this.commit();
+      else if (this.sendOnEnd || this.heardSpeech) this.captureFailure(NO_SPEECH_MESSAGE);
       else if (this.opts.isContinuous() && this.rec?.waitsForReady && !this.sendOnEnd)
         this.captureFailure(
           "This browser stopped dictation repeatedly. Check speech recognition access or enable server transcription.",
@@ -502,6 +532,7 @@ export class VoiceSession {
     }
     if (this.phase === "listening") {
       if (this.text()) this.commit();
+      else if (this.needsRecovery()) this.captureFailure(NO_SPEECH_MESSAGE);
       else this.toIdle();
       return;
     }
@@ -511,7 +542,7 @@ export class VoiceSession {
   private commit() {
     const text = this.text();
     this.opts.onLog?.(`commit chars=${text.length}`);
-    if (!text) return this.toIdle();
+    if (!text) return this.needsRecovery() ? this.captureFailure(NO_SPEECH_MESSAGE) : this.toIdle();
     if (this.duplex && this.opts.isContinuous() && !this.sendOnEnd) {
       this.clearTimer();
       this.rec?.nextTurn?.();
@@ -555,9 +586,11 @@ export class VoiceSession {
       }
       this.teardownRecognizer();
       this.opts.onSpeaking?.(false);
-      // iOS cannot restart the browser recognizer without a tap: show tap-to-talk, never a false "Listening".
-      if (!isError && this.active && this.opts.isContinuous() && !this.opts.iosSingle) {
-        this.setPhase("idle");
+      // The audio route needs a moment after the assistant's voice before a new capture may open.
+      if (!isError) this.cooldown(this.opts.settleMs ?? 0, true);
+      // Continuous: the next turn opens by itself. iOS does so only with a resumable recorder; a browser engine needs a tap.
+      if (!isError && this.active && this.opts.isContinuous() && (!this.opts.iosSingle || this.engineResumes)) {
+        this.setPhase(this.opts.iosSingle ? "connecting" : "idle");
         // Other platforms re-open the mic by themselves. If the browser refuses, onError(not-allowed) drops to idle.
         this.start(true);
       } else {

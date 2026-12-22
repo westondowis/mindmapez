@@ -148,6 +148,8 @@ export function recorderRecognizer(
       });
     },
     waitsForReady: true,
+    // Recorder capture (iPhone) starts its next utterance by itself after a reply: no tap needed.
+    resumes: true,
     nextTurn: () => {
       results.length = 0;
     },

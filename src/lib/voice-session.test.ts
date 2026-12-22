@@ -146,6 +146,15 @@ describe("guards", () => {
     assert.equal(h.session.phase, "idle");
   });
 
+  it("speech heard but no transcript ends in a recoverable message, not a silent reset", async () => {
+    const h = harness();
+    h.session.start();
+    h.last().onActivity?.(true);
+    h.last().onEnd();
+    await h.flush();
+    assert.equal(h.session.phase, "error");
+  });
+
   it("a blocked microphone ends in the error state without calling the API", async () => {
     const h = harness();
     h.session.start();

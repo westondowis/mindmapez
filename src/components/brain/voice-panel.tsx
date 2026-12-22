@@ -8,13 +8,16 @@ import { listHubAgents, sendHubMessage } from "@/lib/server/hub";
 import { parseModelTarget } from "@/lib/hub/voice-target";
 import { synthesizeSpeech, transcribeSpeech } from "@/lib/server/ai";
 import { recorderRecognizer } from "@/lib/voice-recorder";
+import { createBrowserRecognizer, type SpeechRecognitionLike } from "@/lib/voice-browser";
 import { getGraph } from "@/lib/server/memories";
 import { listReviews, queueReview, recordVoiceTurn } from "@/lib/server/reviews";
 import {
   RECOGNIZER_GAP_MS,
   RECOGNIZER_RESTART_MS,
+  RECOGNIZER_SETTLE_MS,
   SILENT_WAV,
   VAD_SILENCE_MS,
+  dictationEngine,
   isEchoOf,
   isIOSWebKit,
   adaptivePause,
@@ -24,12 +27,7 @@ import type { VoiceGlow } from "@/lib/voice-glow";
 import { VoiceMic } from "@/lib/voice-mic";
 import { connectRealtime } from "@/lib/voice-realtime";
 import { runVoiceTool, startRealtime, voiceCapabilities, voicePin } from "@/lib/server/voice";
-import {
-  VoiceSession,
-  type Phase,
-  type Recognizer,
-  type RecognizerEvents,
-} from "@/lib/voice-session";
+import { VoiceSession, type Phase } from "@/lib/voice-session";
 import {
   playServerAudio,
   setAudioSessionType as setAudioSession,
@@ -38,81 +36,11 @@ import {
   type VoiceChoice,
 } from "@/lib/voice-synth";
 
-type SpeechResultList = ArrayLike<{ 0: { transcript: string }; isFinal: boolean }>;
-type SpeechRecognitionLike = {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  start: () => void;
-  stop: () => void;
-  abort?: () => void;
-  onstart: (() => void) | null;
-  onresult: ((e: { results: SpeechResultList }) => void) | null;
-  onerror: ((e?: { error?: string }) => void) | null;
-  onend: (() => void) | null;
-};
 declare global {
   interface Window {
     SpeechRecognition?: new () => SpeechRecognitionLike;
     webkitSpeechRecognition?: new () => SpeechRecognitionLike;
   }
-}
-
-/** Platform adapter: wraps the browser recognizer behind the session's Recognizer port. */
-function browserRecognizer(opts: { continuous: boolean }, ev: RecognizerEvents): Recognizer | null {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return null;
-  let r: SpeechRecognitionLike;
-  try {
-    r = new SR();
-  } catch {
-    return null;
-  }
-  r.lang = "en-US";
-  // Request a persistent browser session when available. WebKit may still end it early.
-  r.continuous = opts.continuous || !!ev.continuous?.();
-  r.interimResults = true;
-  let offset = 0;
-  let count = 0;
-  r.onstart = () => ev.onReady?.();
-  r.onresult = (e) => {
-    count = e.results.length;
-    const results = Array.from(e.results, (x) => ({
-      text: x[0]?.transcript ?? "",
-      final: !!x.isFinal,
-    }));
-    const heard = results.slice(offset);
-    if (heard.length) ev.onResult(heard);
-  };
-  r.onend = () => ev.onEnd();
-  r.onerror = (e) => ev.onError(e?.error);
-  return {
-    waitsForReady: true,
-    nextTurn: () => {
-      offset = count;
-    },
-    start: () => r.start(),
-    stop: () => {
-      try {
-        r.stop();
-      } catch {
-        /* already stopped */
-      }
-    },
-    abort: () => {
-      r.onstart = r.onresult = r.onend = r.onerror = null; // a disposed instance can never call back
-      try {
-        r.abort?.();
-      } catch {
-        /* already ended */
-      }
-      try {
-        r.stop();
-      } catch {
-        /* already ended */
-      }
-    },
-  };
 }
 
 const LABEL: Record<Phase, string> = {
@@ -300,8 +228,6 @@ export function VoicePanel({
         {
           connect: (events) => {
             const { capabilities: config, sector, branch, voice } = live.current;
-            // Dictation uses the browser's built-in speech engine only. No server or model transcription.
-            recorderMode.current = false;
             if (
               !config?.realtime ||
               typeof RTCPeerConnection === "undefined" ||
@@ -353,15 +279,23 @@ export function VoicePanel({
             }
           },
           createRecognizer: (o, ev) => {
+            // iPhone records on the phone and transcribes on the server; the browser engine is only the fallback.
+            recorderMode.current =
+              dictationEngine({ ios: iosSingle, serverRecorder: !!live.current.capabilities?.recorder }) ===
+              "recorder";
             if (recorderMode.current) {
               return recorderRecognizer(mic, ev, (dataUrl, signal) =>
                 transcribeSpeech({ data: { dataUrl }, signal }).then((r) => (r.ok ? r.text : null)),
               );
             }
-            // WebKit dictation cannot share its input with a failed RTC connection.
+            // WebKit dictation cannot share its input with a live getUserMedia track: release it first.
             if (mic.inUse) mic.release();
             setAudioSession("play-and-record");
-            return browserRecognizer(o, ev);
+            return createBrowserRecognizer(
+              window.SpeechRecognition || window.webkitSpeechRecognition,
+              { continuous: o.continuous, ios: iosSingle },
+              ev,
+            );
           },
           process: turns.process,
           cancelSpeech: () => {
@@ -428,6 +362,7 @@ export function VoicePanel({
             !!(window.SpeechRecognition || window.webkitSpeechRecognition),
           restartMs: RECOGNIZER_RESTART_MS,
           gapMs: RECOGNIZER_GAP_MS,
+          settleMs: iosSingle ? RECOGNIZER_SETTLE_MS : 0,
           isUserSpeech: (heard, spoken) => !isEchoOf(heard, spoken),
           onBargeIn: () => {
             bargedIn.current = true;
@@ -639,6 +574,9 @@ export function VoicePanel({
     );
   }
 
+  // iPhone dictation records on the phone whenever the server can transcribe (header label "Recorder").
+  const recorderEngine =
+    dictationEngine({ ios: iosSingle, serverRecorder: !!capabilities?.recorder }) === "recorder";
   const busy =
     capabilityQuery.isPending || (phase === "thinking" && engine === "fallback" && !continuous);
   return (
@@ -650,7 +588,7 @@ export function VoicePanel({
             ? "Connecting"
             : (phase === "idle" ? capabilities?.realtime : engine === "realtime")
               ? "Realtime"
-              : recorderMode.current || (phase === "idle" && mobile && capabilities?.recorder)
+              : recorderMode.current || (phase === "idle" && recorderEngine)
                 ? "Recorder"
                 : "Browser"}
         </p>
@@ -763,9 +701,11 @@ export function VoicePanel({
                 : "Speak once, then release or tap to send."
               : phase === "error"
                 ? "Microphone off."
-                : continuous
+                : continuous && !iosSingle
                   ? "Pause for about two seconds to finish. Speak over a reply to interrupt."
-                  : "Tap during a reply to interrupt."}
+                  : continuous
+                    ? "Pause to finish. Tap during a reply to interrupt."
+                    : "Tap during a reply to interrupt."}
       </p>
       {pending > 0 ? (
         <Link

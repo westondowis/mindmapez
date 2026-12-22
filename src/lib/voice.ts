@@ -161,6 +161,17 @@ export function preferRecognitionOnly(): boolean {
   return isIOSWebKit() && !!w.webkitSpeechRecognition;
 }
 
+/**
+ * Dictation engine per platform. iPhone records on the phone and transcribes on the server whenever a
+ * server key is set (MediaRecorder, no WebKit speech engine). The browser's speech engine is the fallback.
+ */
+export function dictationEngine(p: { ios: boolean; serverRecorder: boolean }): "recorder" | "browser" {
+  return p.ios && p.serverRecorder ? "recorder" : "browser";
+}
+
+/** Audio-route settle before the next capture opens after the assistant's voice ends (spec: 180–250 ms). */
+export const RECOGNIZER_SETTLE_MS = 220;
+
 /** 1-sample silent WAV used to unlock iOS audio playback inside the tap. */
 export const SILENT_WAV = "data:audio/wav;base64,UklGRiYAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQIAAAAAAA==";
 
