@@ -402,18 +402,44 @@ export type RestoreDatasetInput = {
   rows: { canonical?: unknown; custom?: unknown }[];
 };
 
-/** Backup restore: rebuild a dataset under an already-restored memory, with the same validation as uploads. */
-export async function restoreDatasetCore(sql: Sql, userId: string, input: RestoreDatasetInput, newId: () => string): Promise<string> {
+export type PreparedDatasetRestore = {
+  archetype: DigestArchetype;
+  sourceFormat: SourceFormat;
+  sourceFilename: string;
+  schema: SchemaJson;
+  rows: RestoreDatasetInput["rows"];
+};
+
+/**
+ * Pure checks on a backed-up dataset, with no database access. Backup restore runs this for every
+ * dataset before its first write, so an unusable dataset is skipped instead of half-written.
+ * Throws DatasetError when the dataset cannot be stored.
+ */
+export function prepareDatasetRestore(input: RestoreDatasetInput): PreparedDatasetRestore {
   if (!SOURCE_FORMATS.includes(input.sourceFormat)) throw new DatasetError("Unsupported dataset format");
   if (!DIGEST_ARCHETYPES.includes(input.archetype)) throw new DatasetError("Unknown archetype");
-  const owned = await sql<{ id: string }>`select id from memories where id = ${input.memoryId} and user_id = ${userId}`;
-  if (!owned.length) throw new DatasetError("Memory not found");
   const schema = validateSchema(input.schema, input.archetype);
   const rows = input.rows.slice(0, DATASET_LIMITS.maxRows);
+  if (!rows.length) throw new DatasetError("Dataset has no rows");
+  return {
+    archetype: input.archetype,
+    sourceFormat: input.sourceFormat,
+    sourceFilename: String(input.sourceFilename).slice(0, 255) || "dataset",
+    schema,
+    rows,
+  };
+}
+
+/** Backup restore: rebuild a dataset under an already-restored memory, with the same validation as uploads. */
+export async function restoreDatasetCore(sql: Sql, userId: string, input: RestoreDatasetInput, newId: () => string): Promise<string> {
+  const prepared = prepareDatasetRestore(input);
+  const owned = await sql<{ id: string }>`select id from memories where id = ${input.memoryId} and user_id = ${userId}`;
+  if (!owned.length) throw new DatasetError("Memory not found");
+  const { rows } = prepared;
   const datasetId = newId();
   await sql`
     insert into digested_datasets (id, user_id, memory_id, archetype, status, source_filename, source_format, expected_rows, schema_json)
-    values (${datasetId}, ${userId}, ${input.memoryId}, ${input.archetype}, 'ingesting', ${String(input.sourceFilename).slice(0, 255) || "dataset"}, ${input.sourceFormat}, ${rows.length}, ${JSON.stringify(schema)}::jsonb)
+    values (${datasetId}, ${userId}, ${input.memoryId}, ${prepared.archetype}, 'ingesting', ${prepared.sourceFilename}, ${prepared.sourceFormat}, ${rows.length}, ${JSON.stringify(prepared.schema)}::jsonb)
   `;
   let start = 0;
   let batch: { canonical: Canonical; custom: CustomFields }[] = [];

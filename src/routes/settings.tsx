@@ -101,9 +101,12 @@ function SettingsPage() {
       setPaste("");
       setPasteOpen(false);
       await qc.invalidateQueries();
-      toast.success(
-        `Restored ${res.summary.branchCount} branches and ${res.summary.memoryCount} memories.`,
-      );
+      const label = `Restored ${res.summary.branchCount} branches and ${res.summary.memoryCount} memories.`;
+      if (res.datasetsSkipped > 0) {
+        toast.warning(`${label} ${res.datasetsSkipped} dataset(s) could not be restored and were skipped.`);
+      } else {
+        toast.success(label);
+      }
     },
     onError: () => toast.error("Could not restore that backup."),
   });

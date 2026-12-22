@@ -129,7 +129,7 @@ export const saveMindToDrive = createServerFn({ method: "POST" })
           loginUrl: copy.loginUrl,
         };
       }
-      return { ok: true as const, fileId: createdId(copy.data) || "", created: true };
+      return { ok: true as const, fileId: createdId(copy.data) || "", created: true, datasetsNotReady: backup.datasetsNotReady ?? 0 };
     }
     const located = await locateFile();
     if (located.blocked) {
@@ -153,6 +153,7 @@ export const saveMindToDrive = createServerFn({ method: "POST" })
       ok: true as const,
       fileId: createdId(written.data) || located.id || "",
       created: !located.id,
+      datasetsNotReady: backup.datasetsNotReady ?? 0,
     };
   });
 
@@ -215,5 +216,5 @@ export const loadMindFromDrive = createServerFn({ method: "POST" })
     if (!parsed.ok) return { ok: false as const, error: parsed.error };
     const restored = await importMind({ data: { backup: parsed.backup } });
     if (!restored.ok) return { ok: false as const, error: restored.error };
-    return { ok: true as const, summary: restored.summary };
+    return { ok: true as const, summary: restored.summary, datasetsSkipped: restored.datasetsSkipped };
   });

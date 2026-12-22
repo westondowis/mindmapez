@@ -43,7 +43,14 @@ export function DriveBackupCard() {
       handle(
         result,
         () => save.mutate(asNewCopy),
-        (r) => toast.success(asNewCopy ? "Saved a new copy to Google Drive" : r.created ? "Saved MindMesh.json to Google Drive" : "Overwrote MindMesh.json in Google Drive"),
+        (r) => {
+          const label = asNewCopy ? "Saved a new copy to Google Drive" : r.created ? "Saved MindMesh.json to Google Drive" : "Overwrote MindMesh.json in Google Drive";
+          if (r.datasetsNotReady > 0) {
+            toast.warning(`${label}. ${r.datasetsNotReady} dataset(s) were still processing and are not included.`);
+          } else {
+            toast.success(label);
+          }
+        },
       ),
     onError: () => toast.error("Could not reach Google Drive."),
   });
@@ -58,7 +65,13 @@ export function DriveBackupCard() {
           setBackups(null);
           await qc.invalidateQueries();
           if ("summary" in r && r.summary) {
-            toast.success(`Restored ${r.summary.branchCount} branches and ${r.summary.memoryCount} memories.`);
+            const label = `Restored ${r.summary.branchCount} branches and ${r.summary.memoryCount} memories.`;
+            const skipped = "datasetsSkipped" in r ? r.datasetsSkipped : 0;
+            if (skipped > 0) {
+              toast.warning(`${label} ${skipped} dataset(s) could not be restored and were skipped.`);
+            } else {
+              toast.success(label);
+            }
           }
         },
       ),

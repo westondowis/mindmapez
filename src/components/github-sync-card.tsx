@@ -54,9 +54,15 @@ export function GithubSyncCard() {
       const parsed = parseMindBackup(backup);
       if (!parsed.ok) throw new Error(parsed.error);
       const current = await readGithubData(cfg);
-      return writeGithubData(cfg, { ...current.envelope, backup: parsed.backup, format: "mindmesh-github", version: 1, updatedAt: new Date().toISOString() }, current.sha);
+      await writeGithubData(cfg, { ...current.envelope, backup: parsed.backup, format: "mindmesh-github", version: 1, updatedAt: new Date().toISOString() }, current.sha);
+      return { datasetsNotReady: parsed.backup.datasetsNotReady ?? 0 };
     },
-    onSuccess: () => {
+    onSuccess: (res) => {
+      if (res.datasetsNotReady > 0) {
+        setStatus(`Mind pushed to data/app_data.json. ${res.datasetsNotReady} dataset(s) were still processing and are not included.`);
+        toast.warning("Saved to GitHub, with unfinished datasets left out");
+        return;
+      }
       setStatus("Mind pushed to data/app_data.json.");
       toast.success("Saved to GitHub");
     },
@@ -81,8 +87,14 @@ export function GithubSyncCard() {
         return;
       }
       await qc.invalidateQueries();
-      setStatus(`Restored ${res.summary.branchCount} branches and ${res.summary.memoryCount} memories from GitHub.`);
-      toast.success("Restored from GitHub");
+      const label = `Restored ${res.summary.branchCount} branches and ${res.summary.memoryCount} memories from GitHub.`;
+      if (res.datasetsSkipped > 0) {
+        setStatus(`${label} ${res.datasetsSkipped} dataset(s) could not be restored and were skipped.`);
+        toast.warning("Restored from GitHub, with skipped datasets");
+      } else {
+        setStatus(label);
+        toast.success("Restored from GitHub");
+      }
     },
     onError: (err: Error) => {
       setStatus(err.message);

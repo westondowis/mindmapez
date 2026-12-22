@@ -105,6 +105,8 @@ export type MindBackup = {
   connections: BackupConnection[];
   assistantMessages: BackupAssistantMessage[];
   datasets: BackupDataset[];
+  /** Datasets still ingesting or failed at export time; they are left out of `datasets`. */
+  datasetsNotReady?: number;
   draftJson: string | null;
 };
 
