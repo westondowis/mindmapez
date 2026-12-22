@@ -20,7 +20,8 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v6.6.0: model hub (/hub): connect Claude/GPT/Gemini, per-model branch, chats saved as memories, grant-gated context, voice "ask <model>".
 // v6.7.0: tag duplicate review (spelling variants flagged, user merges or keeps both).
 // v6.11.8: multi-model LLM provider layer (src/lib/llm: Gemini on @google/genai, OpenAI-compatible, model router); /mcp accepts Google OAuth tokens (fail-closed until connector mapping lands).
-export const BRAIN_BUILD = "v6.11.8";
+// v6.11.9: CI fixes: drive backup toast is null-safe (datasetsNotReady is optional); Gemini SDK import marked until @google/genai is installed.
+export const BRAIN_BUILD = "v6.11.9";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;

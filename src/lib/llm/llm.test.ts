@@ -193,7 +193,8 @@ test("openai-compatible: streamText yields deltas, copes with split lines, and s
 test("openai-compatible: streamText throws LlmError on HTTP failure", async () => {
   const provider = createOpenAICompatibleProvider({ apiKey: "k", baseUrl: "https://x/v1", model: "m" }, jsonFetch(429, {}));
   await assert.rejects(async () => {
-    for await (const piece of provider.streamText([user("x")])) void piece;
+    const chunks: string[] = [];
+    for await (const piece of provider.streamText([user("x")])) chunks.push(piece);
   }, LlmError);
 });
 

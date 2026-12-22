@@ -64,7 +64,7 @@ async function* readSse(body: ReadableStream<Uint8Array>): AsyncGenerator<string
       }
     }
   } finally {
-    void reader.cancel().catch(() => undefined);
+    reader.cancel().catch(() => undefined);
   }
 }
 

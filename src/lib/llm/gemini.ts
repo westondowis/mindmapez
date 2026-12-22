@@ -56,6 +56,8 @@ async function sdkClient(opts: GeminiOptions): Promise<GenAIClientLike> {
   } else if (!opts.apiKey) {
     throw new LlmError("GEMINI_API_KEY is not set");
   }
+  // @ts-expect-error TEMP until `npm install @google/genai` updates package-lock.json. Once it does,
+  // tsc reports "Unused @ts-expect-error directive" here: delete this line then.
   const { GoogleGenAI } = await import("@google/genai");
   const client = opts.vertex
     ? new GoogleGenAI({ vertexai: true, project: opts.vertex.project, location: opts.vertex.location })
