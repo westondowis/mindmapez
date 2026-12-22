@@ -1,4 +1,4 @@
-import { COMPLETION_CUE, CANCEL_CUE, extractKeywords, type ReviewAction } from "./voice.ts";
+import { COMPLETION_CUE, CANCEL_CUE, extractKeywords, isSmallTalk, type ReviewAction } from "./voice.ts";
 
 export type ReviewPayload = {
   raw: string;
@@ -38,15 +38,28 @@ export type TurnDeps = {
   onQueued?: () => void;
 };
 
+/** Whole-utterance answers to "save it?" / "are you done now?". */
+const YES_ANSWER = /^(?:yes|yeah|yep|yup|sure|ok(?:ay)?|correct|save(?: it| this| that)?|send(?: it)?|store(?: it)?|i'?m done|im done|done|that'?s (?:it|all)|we'?re done)[\s.!,]*$/i;
+const NO_ANSWER = /^(?:no|nope|not yet|not done|i'?m not done|add more|more|keep going|continue)\b/i;
+const QUESTION_START = /^(?:what|who|when|where|why|how|which|is|are|am|do|does|did|can|could|would|should|tell me|show me|ask)\b/i;
+
+/** A question to answer out loud, not a note to keep. */
+export function isQuestion(text: string): boolean {
+  return /\?\s*$/.test(text) || QUESTION_START.test(text);
+}
+
 /**
- * Turns one spoken transcript into the reply to speak. Notes accumulate in a draft;
- * a completion cue (or closing the panel) sends the draft to the review queue, never
- * straight to the graph. Raw text is kept as a fallback so nothing recorded is lost.
+ * Turns one spoken transcript into the reply to speak. Dictation is kept as a draft note.
+ * After the first note it asks "Do you want to save it?"; after more it asks "Are you done now?".
+ * A yes sends the draft to the review queue, never straight to the graph. A failed queue write keeps the draft.
  */
 export function createTurnProcessor(deps: TurnDeps) {
   let draft: string[] = [];
+  /** What the last reply asked: whether to save the draft, or whether the user is done. */
+  let pending: "save" | "done" | null = null;
 
   async function flush(): Promise<string> {
+    pending = null;
     const raw = draft.join(" ").trim();
     draft = [];
     if (!raw) return "There is nothing to store yet. Tell me what to remember.";
@@ -90,10 +103,20 @@ export function createTurnProcessor(deps: TurnDeps) {
     const clean = text.trim();
     if (!clean) throw new Error("Empty transcript");
     const bargeIn = deps.consumeBargeIn?.() ?? false;
-    if (COMPLETION_CUE.test(clean)) return flush();
     if (CANCEL_CUE.test(clean)) {
       draft = [];
+      pending = null;
       return "Okay, I discarded that.";
+    }
+    if (pending) {
+      if (YES_ANSWER.test(clean) || COMPLETION_CUE.test(clean)) return flush();
+      if (NO_ANSWER.test(clean)) {
+        pending = null;
+        return "Okay, keep going.";
+      }
+      // Anything else is more of the note, handled below.
+    } else if (COMPLETION_CUE.test(clean)) {
+      return flush();
     }
     if (deps.route) {
       const routed = await deps.route(clean);
@@ -102,18 +125,18 @@ export function createTurnProcessor(deps: TurnDeps) {
         return routed;
       }
     }
-    const remember = clean.match(/^(please\s+)?(remember|save|add a memory|note that|i want to remember)\s+(.+)/i);
-    // "Please remind me ...", "don't forget ..." and "make a note" are notes too, so they never reach the assistant.
-    const reminder = /^(please\s+)?(remind me|don'?t forget|make a note)\b/i.test(clean);
-    const note = remember?.[3] ?? (reminder ? clean : clean.split(/\s+/).length > 18 ? clean : null);
-    if (note) {
-      draft.push(note);
-      void deps.record?.(bargeIn, extractKeywords(note))?.catch?.(() => {});
-      return "Got it. Keep going, or say I'm done to send it to review.";
+    if (isSmallTalk(clean) || (draft.length === 0 && isQuestion(clean))) {
+      void deps.record?.(bargeIn, extractKeywords(clean))?.catch?.(() => {});
+      const res = await deps.ask(clean);
+      return res.ok && res.content ? res.content : "I could not reach the brain just now.";
     }
-    void deps.record?.(bargeIn, extractKeywords(clean))?.catch?.(() => {});
-    const res = await deps.ask(clean);
-    return res.ok && res.content ? res.content : "I could not reach the brain just now.";
+    const remember = clean.match(/^(please\s+)?(remember|save|add a memory|note that|i want to remember)\s+(.+)/i);
+    const note = remember?.[3] ?? clean;
+    const first = draft.length === 0;
+    draft.push(note);
+    void deps.record?.(bargeIn, extractKeywords(note))?.catch?.(() => {});
+    pending = first ? "save" : "done";
+    return first ? "Got it. Do you want to save it?" : "Got it. Are you done now?";
   }
 
   return { process, flush, hasDraft: () => draft.length > 0 };

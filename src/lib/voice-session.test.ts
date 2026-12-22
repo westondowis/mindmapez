@@ -197,7 +197,7 @@ describe("review queue dispatch", () => {
       queue: async (p) => (queued.push(p), { ok: true }),
       ask: async () => ({ ok: true, content: "should not be asked" }),
     });
-    assert.match(await turns.process("remember my irons felt crisp today"), /Keep going/);
+    assert.match(await turns.process("remember my irons felt crisp today"), /save it/);
     assert.equal(queued.length, 0, "nothing is queued until the completion cue");
     assert.match(await turns.process("I'm done"), /Stored for review under Golf/);
     assert.equal(queued.length, 1);
