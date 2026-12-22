@@ -56,12 +56,17 @@ async function sdkClient(opts: GeminiOptions): Promise<GenAIClientLike> {
   } else if (!opts.apiKey) {
     throw new LlmError("GEMINI_API_KEY is not set");
   }
-  // @ts-expect-error TEMP until `npm install @google/genai` updates package-lock.json. Once it does,
-  // tsc reports "Unused @ts-expect-error directive" here: delete this line then.
-  const { GoogleGenAI } = await import("@google/genai");
+  // TEMP: the package is not in package-lock.json yet, so the module name sits in a variable.
+  // The bundler then does not try to resolve it, which would fail the build. Once
+  // `npm install @google/genai` is committed, switch this to a literal
+  // `await import("@google/genai")` so the deploy bundle traces the package.
+  const moduleName: string = "@google/genai";
+  const sdk = (await import(/* @vite-ignore */ moduleName)) as {
+    GoogleGenAI: new (options: Record<string, unknown>) => unknown;
+  };
   const client = opts.vertex
-    ? new GoogleGenAI({ vertexai: true, project: opts.vertex.project, location: opts.vertex.location })
-    : new GoogleGenAI({ apiKey: opts.apiKey ?? undefined });
+    ? new sdk.GoogleGenAI({ vertexai: true, project: opts.vertex.project, location: opts.vertex.location })
+    : new sdk.GoogleGenAI({ apiKey: opts.apiKey ?? undefined });
   return client as unknown as GenAIClientLike;
 }
 
