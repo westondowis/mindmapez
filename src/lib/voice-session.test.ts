@@ -71,7 +71,7 @@ describe("state transitions", () => {
     assert.equal(h.recs.length, 2, "a fresh recognizer is created, never reused");
   });
 
-  it("iOS uses single-utterance sessions; continuous re-opens itself and falls back to a tap if refused", async () => {
+  it("iOS uses single-utterance sessions; after a reply it waits for a tap instead of a fake listening state", async () => {
     const h = harness({ ios: true, continuous: true });
     h.session.start();
     assert.equal(h.recs[0]!.opts.continuous, false);
@@ -79,9 +79,7 @@ describe("state transitions", () => {
     h.last().onEnd(); // engine-confirmed end of the utterance
     await h.flush();
     h.speak().onEnd();
-    assert.equal(h.session.phase, "listening"); // re-opened without a tap
-    h.last().onError("not-allowed"); // iOS refused a start outside a gesture
-    assert.equal(h.session.phase, "idle"); // "Tap to continue", not an error
+    assert.equal(h.session.phase, "idle"); // iOS cannot restart without a gesture: tap to talk
     h.session.tap();
     assert.equal(h.session.phase, "listening");
   });

@@ -367,7 +367,8 @@ export class VoiceSession {
       return;
     }
     this.rec = rec;
-    this.duplex = !!rec.nextTurn && this.opts.isContinuous();
+    // iOS ends the browser recognizer after each utterance and cannot keep one open across turns.
+    this.duplex = !!rec.nextTurn && this.opts.isContinuous() && !this.opts.iosSingle;
     this.openedAt = Date.now();
     if (this.phase !== "thinking" && this.phase !== "speaking") {
       this.setPhase(rec.waitsForReady ? "connecting" : "listening");
@@ -540,10 +541,10 @@ export class VoiceSession {
       }
       this.teardownRecognizer();
       this.opts.onSpeaking?.(false);
-      if (!isError && this.active && this.opts.isContinuous()) {
+      // iOS cannot restart the browser recognizer without a tap: show tap-to-talk, never a false "Listening".
+      if (!isError && this.active && this.opts.isContinuous() && !this.opts.iosSingle) {
         this.setPhase("idle");
-        // Continuous mode re-opens the mic by itself on every platform, iOS included. If the browser
-        // refuses a start without a tap, onError(not-allowed) drops to idle ("Tap to continue").
+        // Other platforms re-open the mic by themselves. If the browser refuses, onError(not-allowed) drops to idle.
         this.start(true);
       } else {
         this.toIdle();

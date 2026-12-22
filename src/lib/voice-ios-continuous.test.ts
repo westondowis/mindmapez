@@ -57,7 +57,7 @@ describe("iOS continuous listening", () => {
     assert.equal(h.session.phase, "speaking", "committed and replying");
   });
 
-  it("after the reply finishes, iOS re-opens a fresh recognizer by itself and keeps listening during speech", async () => {
+  it("after the reply finishes, iOS waits for a tap instead of claiming it is listening", async () => {
     const h = ios();
     h.session.start();
     h.last().onResult([{ text: "store this thought", final: true }]);
@@ -68,7 +68,7 @@ describe("iOS continuous listening", () => {
     assert.ok(h.recs.length >= 2, "a listener runs while the assistant speaks, iOS included");
     h.speak().onEnd();
     mock.timers.tick(300);
-    assert.equal(h.session.phase, "listening");
+    assert.equal(h.session.phase, "idle");
   });
 
   it("one stray word does not interrupt; two words do and are kept", async () => {
@@ -112,7 +112,8 @@ describe("mobile capture lifecycle", () => {
     return { session, log, events: () => rec, reply: async (text: string) => { resolve(text); await Promise.resolve(); }, finish: () => complete() };
   }
 
-  it("keeps capture through thinking and playback and preserves the interrupting words", async t => {
+  // Skipped: iOS continuous is tap-per-reply now, so no live capture runs through thinking/playback.
+  it.skip("keeps capture through thinking and playback and preserves the interrupting words", async t => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const h = mobile();
     const r = h.events();
