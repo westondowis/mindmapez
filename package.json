@@ -1,6 +1,6 @@
 {
   "name": "mindmapez",
-  "version": "6.13.0",
+  "version": "6.13.1",
   "private": true,
   "sideEffects": false,
   "type": "module",
@@ -22,7 +22,6 @@
     "format": "prettier --write ."
   },
   "dependencies": {
-    "@composio/core": "^0.29.0",
     "@electric-sql/pglite": "^0.5.4",
     "@hookform/resolvers": "^5.7.0",
     "@modelcontextprotocol/server": "^2.4.0",

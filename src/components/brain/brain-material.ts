@@ -26,7 +26,8 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v6.11.12: version bump for a fresh deploy of the v6.11.11 Google account binding (no functional change).
 // v6.12.0: Helpers and connectors page (/connectors): agent wizard with first-time steps and full-access confirm, Test connection per agent, model keys with Test key, Settings points to one card.
 // v6.13.0: agents are one connector each: REST keys bind to a connector (migration 0027; legacy keys revoked), REST reads and writes follow the connector's grants (403 outside_grant), All branches is a wizard toggle, Composio and app-hub removed (Apps shows the OAuth state), Test connection runs in a rolled-back transaction.
-export const BRAIN_BUILD = "v6.13.0";
+// v6.13.1: brand-check tests check the og skill only (AGENTS.md documents MindMeld now); @composio/core dependency removed from package.json and the lockfile.
+export const BRAIN_BUILD = "v6.13.1";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;
