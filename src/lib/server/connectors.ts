@@ -11,6 +11,7 @@ import {
   setConnectorGoogleEmail as setGoogleEmailCore,
   verifyAuditChain,
 } from "@/lib/connectors/admin";
+import { testConnectorFor } from "@/lib/connectors/test-connection";
 import { cleanDomains, cleanSlugs } from "@/lib/connectors/types";
 import type { AuditStatus, GrantInput, PermissionFlags, ScopeKind } from "@/lib/connectors/types";
 import { getSql, withTransaction } from "@/lib/db";
@@ -143,3 +144,11 @@ export const previewConnectorScope = createServerFn({ method: "POST" })
   }))
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => previewScopeCore(await getSql(), context.userId, data));
+
+/** Runs each granted capability as the connector and reports the result. Owner-only. */
+export const testConnector = createServerFn({ method: "POST" })
+  .validator((input: { connectorId: string }) => ({ connectorId: String(input?.connectorId ?? "") }))
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) =>
+    testConnectorFor({ sql: await getSql(), transaction: withTransaction }, context.userId, data.connectorId),
+  );

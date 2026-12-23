@@ -24,6 +24,8 @@ export type ConnectorGrant = {
 
 export type ConnectorSummary = {
   id: string;
+  /** "mcp_static" for agent connectors; "model_agent" for models (listed under Models). */
+  kind: string;
   displayName: string;
   tokenPrefix: string | null;
   /** Google account that Gemini Enterprise may use to reach this connector, or null. */
@@ -214,6 +216,7 @@ export async function setConnectorGoogleEmail(
 export async function listConnectors(sql: Sql, userId: string): Promise<ConnectorSummary[]> {
   const connectors = await sql<{
     id: string;
+    kind: string;
     display_name: string;
     token_prefix: string | null;
     google_email: string | null;
@@ -223,7 +226,7 @@ export async function listConnectors(sql: Sql, userId: string): Promise<Connecto
     last_used_at: string | null;
     revoked_at: string | null;
   }>`
-    select id, display_name, token_prefix, google_email, status, policy_version, created_at, last_used_at, revoked_at
+    select id, kind, display_name, token_prefix, google_email, status, policy_version, created_at, last_used_at, revoked_at
     from connectors where user_id = ${userId}
     order by status asc, created_at desc
   `;
@@ -253,6 +256,7 @@ export async function listConnectors(sql: Sql, userId: string): Promise<Connecto
   `;
   return connectors.map((c) => ({
     id: c.id,
+    kind: c.kind,
     displayName: c.display_name,
     tokenPrefix: c.token_prefix,
     googleEmail: c.google_email,

@@ -423,3 +423,16 @@ export async function previewContext(
   if (!found.ok) return { ok: false, error: "Nothing to preview for that query." };
   return { ok: true, items: found.data.memories.map((m) => ({ id: m.id, title: m.title })) };
 }
+
+/** Checks a key without saving it: asks the provider which models the key may use. Errors never include the key. */
+export async function testModelKey(
+  t: { provider: string; baseUrl?: string | null; apiKey: string },
+  fetchImpl?: typeof fetch,
+): Promise<{ ok: true; model: string } | { ok: false; error: string }> {
+  if (!isHubProvider(t.provider)) return { ok: false, error: "Pick a provider." };
+  const apiKey = (t.apiKey ?? "").trim();
+  if (apiKey.length < 8 || apiKey.length > 400) return { ok: false, error: "Enter the provider API key." };
+  const baseUrl = t.baseUrl?.trim() || null;
+  if (!resolveBaseUrl({ provider: t.provider, baseUrl })) return { ok: false, error: "That endpoint must be an https URL." };
+  return discoverModel({ provider: t.provider, baseUrl, apiKey }, fetchImpl);
+}

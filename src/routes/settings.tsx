@@ -4,7 +4,6 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { AccountSignOut } from "@/components/account-sign-out";
 import { AddMemoryTool } from "@/components/add-memory-tool";
-import { ApiKeysCard } from "@/components/api-keys-card";
 import { DriveBackupCard } from "@/components/drive-backup-card";
 import { BranchCleanupCard } from "@/components/branch-cleanup-card";
 import { AppShell } from "@/components/app-shell";
@@ -153,26 +152,15 @@ function SettingsPage() {
           </Button>
         </section>
         <section className="mt-4 rounded-xl border border-border bg-card p-5">
-          <h2 className="font-display text-xl">Model hub</h2>
+          <h2 className="font-display text-xl">Helpers and connectors</h2>
           <p className="mt-2 text-sm text-muted-foreground">
-            Chat with Claude, GPT, Gemini and others from here. Each model gets its own branch, every chat is saved as a
-            memory in it, and each model only sees the branches you grant. In voice mode, say &ldquo;ask Claude to...&rdquo;.
+            Connect agents (Grok, MCP apps, Gemini Enterprise), models with your own key, and apps such as Google and
+            Microsoft. Each agent gets its own token and scope, and every action it takes is logged.
           </p>
           <Button asChild className="mt-4 min-h-11" variant="outline">
-            <Link to="/hub">Open the model hub</Link>
+            <Link to="/connectors">Open helpers and connectors</Link>
           </Button>
         </section>
-        <section className="mt-4 rounded-xl border border-border bg-card p-5">
-          <h2 className="font-display text-xl">Apps &amp; connectors</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Connect Google Drive, Gmail, Outlook and more. You can also let an AI agent or app (a browser agent, Claude,
-            Grok) read or add to one branch of your brain over MCP, each with its own token, scope and activity log.
-          </p>
-          <Button asChild className="mt-4 min-h-11" variant="outline">
-            <Link to="/connectors">Connect apps &amp; agents</Link>
-          </Button>
-        </section>
-        <ApiKeysCard />
         <DriveBackupCard />
         <BranchCleanupCard />
         <section className="mt-4 rounded-xl border border-highlight/40 bg-card p-5">
