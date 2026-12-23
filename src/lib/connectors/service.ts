@@ -97,6 +97,30 @@ export async function authenticateConnector(
   };
 }
 
+/**
+ * The connector that a verified Google account may use (Gemini Enterprise). Matches only active
+ * connectors whose owner set this address, so revoked or unbound addresses get nothing.
+ */
+export async function authenticateGoogleConnector(sql: Sql, email: string): Promise<ConnectorPrincipal | null> {
+  const rows = await sql<{ id: string; user_id: string; display_name: string; policy_version: number }>`
+    select id, user_id, display_name, policy_version
+      from connectors
+     where google_email = ${email} and status = 'active' and kind = 'mcp_static'
+  `;
+  const row = rows[0];
+  if (!row) return null;
+  await sql`
+    update connectors set last_used_at = now()
+     where id = ${row.id} and (last_used_at is null or last_used_at < now() - interval '1 minute')
+  `;
+  return {
+    connectorId: row.id,
+    userId: row.user_id,
+    displayName: row.display_name,
+    policyVersion: Number(row.policy_version),
+  };
+}
+
 /** Union of the flags across a connector's active grants (drives tools/list). */
 export async function effectivePermissions(sql: Sql, who: ConnectorPrincipal): Promise<Set<Permission>> {
   const out = new Set<Permission>();

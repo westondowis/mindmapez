@@ -8,6 +8,7 @@ import {
   previewScope as previewScopeCore,
   revokeConnector as revokeConnectorCore,
   saveGrants as saveGrantsCore,
+  setConnectorGoogleEmail as setGoogleEmailCore,
   verifyAuditChain,
 } from "@/lib/connectors/admin";
 import { cleanDomains, cleanSlugs } from "@/lib/connectors/types";
@@ -109,6 +110,16 @@ export const revokeConnector = createServerFn({ method: "POST" })
   .validator((input: { connectorId: string }) => ({ connectorId: String(input?.connectorId ?? "") }))
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => revokeConnectorCore(withTransaction, context.userId, data.connectorId));
+
+export const setConnectorGoogleEmail = createServerFn({ method: "POST" })
+  .validator((input: { connectorId: string; googleEmail: string | null }) => ({
+    connectorId: String(input?.connectorId ?? ""),
+    googleEmail: input?.googleEmail == null ? null : String(input.googleEmail),
+  }))
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) =>
+    setGoogleEmailCore(withTransaction, context.userId, data.connectorId, data.googleEmail),
+  );
 
 export const listConnectorAudit = createServerFn({ method: "GET" })
   .validator((input: { connectorId?: string | null; status?: AuditStatus | null } | undefined) => ({

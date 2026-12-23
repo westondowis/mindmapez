@@ -26,6 +26,7 @@ import {
   previewConnectorScope,
   revokeConnector,
   saveConnectorGrants,
+  setConnectorGoogleEmail,
   type ConnectorTreeNode,
 } from "@/lib/server/connectors";
 import { cn, formatRelative } from "@/lib/utils";
@@ -316,6 +317,20 @@ function ConnectorCard({
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not revoke"),
   });
+  const [googleDraft, setGoogleDraft] = useState(connector.googleEmail ?? "");
+  const saveGoogle = useMutation({
+    mutationFn: async (googleEmail: string | null) => {
+      const res = await setConnectorGoogleEmail({ data: { connectorId: connector.id, googleEmail } });
+      if (!res.ok) throw new Error(res.error);
+      return res.googleEmail;
+    },
+    onSuccess: (saved) => {
+      toast.success(saved ? "Google account saved." : "Google account removed.");
+      setGoogleDraft(saved ?? "");
+      onChanged();
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save the Google account"),
+  });
 
   return (
     <article className={cn("rounded-xl border border-border bg-card p-4", !active && "opacity-70")}>
@@ -366,6 +381,54 @@ function ConnectorCard({
           </div>
         ) : null}
       </div>
+
+      {active ? (
+        <form
+          className="mt-3 flex flex-wrap items-end gap-2 border-t border-border pt-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const next = googleDraft.trim();
+            if (next && next !== (connector.googleEmail ?? "")) saveGoogle.mutate(next);
+          }}
+        >
+          <div className="min-w-[14rem] flex-1">
+            <label htmlFor={`google-${connector.id}`} className="text-xs font-medium text-muted-foreground">
+              Gemini Enterprise Google account
+            </label>
+            <Input
+              id={`google-${connector.id}`}
+              type="email"
+              autoComplete="off"
+              placeholder="you@gmail.com"
+              value={googleDraft}
+              onChange={(e) => setGoogleDraft(e.target.value)}
+              className="mt-1"
+            />
+          </div>
+          <Button
+            type="submit"
+            size="sm"
+            variant="outline"
+            disabled={saveGoogle.isPending || !googleDraft.trim() || googleDraft.trim() === (connector.googleEmail ?? "")}
+          >
+            Save account
+          </Button>
+          {connector.googleEmail ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={saveGoogle.isPending}
+              onClick={() => saveGoogle.mutate(null)}
+            >
+              Remove
+            </Button>
+          ) : null}
+          <p className="w-full text-xs text-muted-foreground">
+            Only this Google account can reach this connector through Gemini Enterprise. Each account can be bound to one active connector.
+          </p>
+        </form>
+      ) : null}
 
       {editing ? (
         <>

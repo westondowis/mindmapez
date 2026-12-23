@@ -14,6 +14,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import {
   authenticateConnector,
+  authenticateGoogleConnector,
   effectivePermissions,
   ingestMemory,
   listAuthorizedTree,
@@ -294,13 +295,11 @@ async function authenticateRequest(
 }
 
 /**
- * Maps a verified Google identity to a connector principal. Not wired yet. Choosing which
- * connector, and therefore which grants, a Google account gets needs a schema decision: a
- * google_email column on connectors, or a new connector kind. Either is a migration.
- * Until then every Google token is refused, which is the safe default.
+ * Maps a verified Google identity to the connector its owner bound to that address
+ * (connectors.google_email, set on /connectors). No binding means no access.
  */
-async function resolveGoogleConnector(_deps: ConnectorDeps, _identity: GoogleIdentity): Promise<ConnectorPrincipal | null> {
-  return null;
+async function resolveGoogleConnector(deps: ConnectorDeps, identity: GoogleIdentity): Promise<ConnectorPrincipal | null> {
+  return authenticateGoogleConnector(deps.sql, identity.email);
 }
 
 /**
