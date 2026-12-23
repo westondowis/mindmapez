@@ -5,11 +5,11 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { PageHeader } from "@/components/page-header";
 import { RequireAuth } from "@/components/require-auth";
+import { AgentRestKeys, API_KEYS_QUERY, createRestKey, type CreatedRestKey } from "@/components/agent-rest-keys";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import type { ConnectorSummary } from "@/lib/connectors/admin";
-import { ApiKeysCard } from "@/components/api-keys-card";
 import { AddModelForm } from "@/components/models/add-model";
 import { grantedCapabilities, isFullAccess, isWholeBrainGrant, type AccessGrant } from "@/lib/connectors/access";
 import type { CapabilityCheck, CheckStatus } from "@/lib/connectors/test-connection";
@@ -33,6 +33,7 @@ import {
   testConnector,
   type ConnectorTreeNode,
 } from "@/lib/server/connectors";
+import { getAppOauthStatus } from "@/lib/server/app-oauth";
 import { listHubAgents } from "@/lib/server/hub";
 import { cn, formatRelative } from "@/lib/utils";
 import { EmojiGlyph } from "@/components/emoji-glyph";
@@ -80,6 +81,11 @@ function newDraft(): DraftGrant {
   };
 }
 
+/** The "All branches" grant: one root grant, covering everything in the brain, including branches added later. */
+function allBranchesDraft(): DraftGrant {
+  return { ...newDraft(), scopeKind: "root", scopeRef: null };
+}
+
 /** "Frontal lobe › Work-Life › Real-Estate" for a branch id. */
 function branchTrail(id: string, byId: Map<string, ConnectorTreeNode>, sectors: Sector[]) {
   const names: string[] = [];
@@ -97,13 +103,20 @@ function branchTrail(id: string, byId: Map<string, ConnectorTreeNode>, sectors: 
 }
 
 function scopeLabel(g: { scopeKind: ScopeKind; scopeRef: string | null }, byId: Map<string, ConnectorTreeNode>, sectors: Sector[]) {
-  if (g.scopeKind === "root") return "Full brain";
+  if (g.scopeKind === "root") return "All branches";
   if (g.scopeKind === "sector") return sectors.find((s) => s.id === g.scopeRef)?.label ?? "Main branch";
   if (!g.scopeRef) return "Pick a branch";
   return byId.has(g.scopeRef) ? branchTrail(g.scopeRef, byId, sectors) : "Deleted branch";
 }
 
+/** Whether an agent can write at all, through a direct or a review grant. */
+const hasWriteGrant = (grants: { permissions: PermissionFlags }[]) =>
+  grants.some((g) => g.permissions.write_direct || g.permissions.write_review);
+
 type PresetId = "mcp" | "grok" | "gemini";
+
+/** What the owner gets back after an agent is made: the MCP token, and a REST key when one was asked for. */
+type Reveal = { name: string; token: string; presetId: PresetId; restKey: CreatedRestKey | null };
 
 const STATUS_WORDS: Record<CheckStatus, string> = {
   passed: "Passed",
@@ -128,22 +141,22 @@ const PRESETS: { id: PresetId; label: string; summary: string; steps: string[] }
   {
     id: "grok",
     label: "Grok",
-    summary: "Grok's Custom connector, on your Grok account. No API key needed.",
+    summary: "Grok's custom connector, on your Grok account, with a bearer header.",
     steps: [
-      "Open grok.com/connectors, choose New Connector, then Custom.",
-      "Paste the MCP URL shown above.",
-      "If Grok asks for a token, paste the one shown after you create the agent. Grok's docs don't say which sign-in method it uses, so press Test connection afterwards.",
-      "Come back here and press Test connection on the agent.",
+      "In Grok, add a custom connector. Grok's docs say custom connectors use Streamable HTTP by default and accept static bearer tokens or custom HTTP headers.",
+      "Set the URL to the MCP URL shown above.",
+      "Add a custom HTTP header named Authorization, with the value Bearer followed by the agent token. You see the token once, right after you create the agent.",
+      "Save it, then come back here and press Test connection on the agent. Grok's menu labels may differ; the Authorization header is what matters.",
     ],
   },
   {
     id: "gemini",
     label: "Gemini Enterprise",
-    summary: "Signs in with the Google address you name here.",
+    summary: "Google-address binding. Gemini Enterprise's own OAuth sign-in is not built yet.",
     steps: [
       "Enter the Google address that Gemini Enterprise signs in with.",
       "Add the MCP URL shown above to Gemini Enterprise as a custom MCP server.",
-      "Gemini sends a Google access token. MindMeld accepts it only for the address you entered, and only for this agent.",
+      "Gemini sends a Google access token. MindMeld accepts it only when its address matches the one bound here, and only for this agent. This is address binding, not OAuth: the OAuth sign-in (Phase 5) is not built yet.",
     ],
   },
 ];
@@ -177,7 +190,7 @@ function AccessWarning({ grants }: { grants: AccessGrant[] }) {
   }
   return (
     <div className="mt-4 rounded-lg border border-highlight/60 bg-highlight/10 p-4 text-sm">
-      <p className="font-medium">This agent can see your whole brain.</p>
+      <p className="font-medium">This agent can see every branch.</p>
       <p className="mt-1 text-muted-foreground">It has: {caps}. New branches are covered automatically.</p>
     </div>
   );
@@ -194,16 +207,19 @@ function AgentWizard({
   sectors: Sector[];
   byId: Map<string, ConnectorTreeNode>;
   onCancel: () => void;
-  onCreated: (name: string, token: string, presetId: PresetId) => void;
+  onCreated: (reveal: Reveal) => void;
 }) {
   const [presetId, setPresetId] = useState<PresetId>("mcp");
   const preset = PRESETS.find((p) => p.id === presetId) ?? PRESETS[0];
   const [name, setName] = useState("");
+  const [allBranches, setAllBranches] = useState(false);
   const [grants, setGrants] = useState<DraftGrant[]>([newDraft()]);
   const [googleEmail, setGoogleEmail] = useState("");
+  const [withRestKey, setWithRestKey] = useState(true);
   const [understood, setUnderstood] = useState(false);
   const access: AccessGrant[] = grants.map((g) => ({ scopeKind: g.scopeKind, permissions: g.permissions }));
   const full = isFullAccess(access);
+  const writes = hasWriteGrant(grants);
   const needsGoogle = presetId === "gemini";
   const create = useMutation({
     mutationFn: async () => {
@@ -212,12 +228,20 @@ function AgentWizard({
       return res;
     },
     onSuccess: async (res) => {
-      // The token is shown whatever happens here, so a failed Google save never hides it.
+      // The token is shown whatever happens here, so a failed Google or REST key save never hides it.
       if (needsGoogle && googleEmail.trim()) {
         const bound = await setConnectorGoogleEmail({ data: { connectorId: res.connectorId, googleEmail: googleEmail.trim() } });
         if (!bound.ok) toast.error(`The agent was created, but its Google address was not saved (${bound.error}). Set it on the agent card.`);
       }
-      onCreated(name.trim(), res.token, presetId);
+      let restKey: CreatedRestKey | null = null;
+      if (withRestKey) {
+        try {
+          restKey = await createRestKey(res.connectorId, `${name.trim()} REST`, writes);
+        } catch (e) {
+          toast.error(`The agent was created, but its REST key was not (${e instanceof Error ? e.message : "unknown error"}). Make one on the agent card.`);
+        }
+      }
+      onCreated({ name: name.trim(), token: res.token, presetId, restKey });
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not create the agent"),
   });
@@ -269,18 +293,54 @@ function AgentWizard({
           <Input className="mt-1" type="email" autoComplete="off" placeholder="you@example.com" value={googleEmail} onChange={(e) => setGoogleEmail(e.target.value)} />
         </label>
       ) : null}
-      <div className="mt-4">
-        <ScopeListEditor
-          value={grants}
-          onChange={(next) => {
-            setGrants(next);
+
+      <label className="mt-4 flex items-start gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="mt-1 size-4 accent-primary"
+          checked={allBranches}
+          onChange={(e) => {
+            const on = e.target.checked;
+            setAllBranches(on);
+            setGrants(on ? [allBranchesDraft()] : [newDraft()]);
             setUnderstood(false);
           }}
-          tree={tree}
-          sectors={sectors}
-          byId={byId}
         />
-      </div>
+        <span>
+          <span className="font-medium">All branches</span>
+          <span className="block text-xs text-muted-foreground">
+            Covers everything in your brain, including branches you add later. Leave it off to pick specific branches.
+          </span>
+        </span>
+      </label>
+
+      {allBranches ? (
+        <div className="mt-3 rounded-lg border border-border bg-background/60 p-3">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">What it can do across all branches</p>
+          <PermissionToggles
+            value={grants[0]?.permissions ?? NO_FLAGS}
+            onChange={(permissions) => {
+              setGrants((prev) => prev.map((g) => ({ ...g, permissions })));
+              setUnderstood(false);
+            }}
+          />
+          <ScopePreview scopeKind="root" scopeRef={null} />
+        </div>
+      ) : (
+        <div className="mt-4">
+          <ScopeListEditor
+            value={grants}
+            onChange={(next) => {
+              setGrants(next);
+              setUnderstood(false);
+            }}
+            tree={tree}
+            sectors={sectors}
+            byId={byId}
+            allowRoot={false}
+          />
+        </div>
+      )}
       <AccessWarning grants={access} />
       {full ? (
         <label className="mt-3 flex items-start gap-2 text-sm">
@@ -288,9 +348,20 @@ function AgentWizard({
           I understand this agent can access everything above.
         </label>
       ) : null}
+
+      <label className="mt-4 flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1 size-4 accent-primary" checked={withRestKey} onChange={(e) => setWithRestKey(e.target.checked)} />
+        <span>
+          Also make a REST API key for this agent
+          <span className="block text-xs text-muted-foreground">
+            For ChatGPT Actions, GrokBot and scripts. It is bound to this agent, so it sees only what this agent's grants allow.
+          </span>
+        </span>
+      </label>
+
       <div className="mt-4 flex gap-2">
         <Button variant="highlight" disabled={blocked} onClick={() => create.mutate()}>
-          {create.isPending ? "Creating…" : "Create and show token"}
+          {create.isPending ? "Creating…" : "Create and show keys"}
         </Button>
         <Button variant="ghost" onClick={onCancel}>
           Cancel
@@ -312,7 +383,7 @@ function ConnectorsPage() {
   const modelList = models.data ?? [];
   const [adding, setAdding] = useState(false);
   const [connectingModel, setConnectingModel] = useState(false);
-  const [revealed, setRevealed] = useState<{ name: string; token: string; presetId: PresetId } | null>(null);
+  const [revealed, setRevealed] = useState<Reveal | null>(null);
   // Resolved after hydration so the server and client render the same first frame.
   const [mcpUrl, setMcpUrl] = useState("/mcp");
   useEffect(() => setMcpUrl(`${window.location.origin}/mcp`), []);
@@ -320,6 +391,7 @@ function ConnectorsPage() {
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["connectors"] });
     void qc.invalidateQueries({ queryKey: ["connector-audit"] });
+    void qc.invalidateQueries({ queryKey: API_KEYS_QUERY });
   };
 
   return (
@@ -328,12 +400,12 @@ function ConnectorsPage() {
         <PageHeader
           kicker="Helpers"
           title="Helpers and connectors"
-          description="Connect the agents, models and apps you use. Each one sees only what you grant it, and every action it takes is logged below."
+          description="Connect the agents, models and apps you use. Each agent sees only what you grant it, and every action it takes is logged below."
         />
 
         <SectionTitle
           title="Agents"
-          hint="MCP clients, Grok and Gemini Enterprise. Each agent gets its own token and its own scope."
+          hint="MCP clients, Grok and Gemini Enterprise. Each agent is one connector: its own MCP token, its own REST keys, and its own scope."
           action={
             !adding ? (
               <Button variant="highlight" onClick={() => setAdding(true)}>
@@ -353,11 +425,18 @@ function ConnectorsPage() {
 
         {revealed ? (
           <section className="mt-4 rounded-xl border border-highlight/60 bg-card p-5" aria-live="polite">
-            <h3 className="font-display text-lg">Token for {revealed.name}</h3>
+            <h3 className="font-display text-lg">Keys for {revealed.name}</h3>
             <p className="mt-2 text-sm text-muted-foreground">
-              Copy it now. This is the only time it's shown; MindMeld keeps just a fingerprint. If you lose it, revoke the agent and make a new one.
+              Copy them now. They are shown only once; MindMeld keeps just a fingerprint of each. If you lose one, revoke it and make a new one.
             </p>
+            <p className="mt-4 text-sm font-medium">MCP token</p>
             <CopyRow value={revealed.token} label="Agent token" secret />
+            {revealed.restKey ? (
+              <>
+                <p className="mt-4 text-sm font-medium">REST API key</p>
+                <CopyRow value={revealed.restKey.key} label="REST API key" secret />
+              </>
+            ) : null}
             <p className="mt-4 text-sm font-medium">Next steps</p>
             <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-muted-foreground">
               {(PRESETS.find((p) => p.id === revealed.presetId)?.steps ?? []).map((step) => (
@@ -365,7 +444,7 @@ function ConnectorsPage() {
               ))}
             </ol>
             <Button className="mt-3" variant="outline" onClick={() => setRevealed(null)}>
-              I've saved it
+              I've saved them
             </Button>
           </section>
         ) : null}
@@ -376,9 +455,9 @@ function ConnectorsPage() {
             sectors={sectors}
             byId={byId}
             onCancel={() => setAdding(false)}
-            onCreated={(name, token, presetId) => {
+            onCreated={(reveal) => {
               setAdding(false);
-              setRevealed({ name, token, presetId });
+              setRevealed(reveal);
               refresh();
             }}
           />
@@ -394,10 +473,6 @@ function ConnectorsPage() {
           ) : (
             agents.map((c) => <ConnectorCard key={c.id} connector={c} tree={tree} sectors={sectors} byId={byId} onChanged={refresh} />)
           )}
-        </div>
-
-        <div className="mt-4">
-          <ApiKeysCard />
         </div>
 
         <SectionTitle
@@ -436,17 +511,51 @@ function ConnectorsPage() {
           <p className="mt-3 rounded-xl border border-border bg-card/70 p-5 text-sm text-muted-foreground">No models connected yet.</p>
         )}
 
-        <SectionTitle
-          title="Apps"
-          hint="Gmail, Google Drive, Calendar, OneDrive, Outlook, Notion and Slack, each with its own sign-in."
-        />
-        <section className="mt-3 rounded-xl border border-border bg-card/70 p-5 text-sm text-muted-foreground">
-          Direct sign-in is not built yet. It needs OAuth app registrations for Google and Microsoft first, so no app can be connected today.
-        </section>
+        <SectionTitle title="Apps" hint="Sign in to the apps you use. Each sign-in needs its OAuth app registered on this server first." />
+        <AppSignIns />
 
         <AuditLog connectors={all} />
       </div>
     </AppShell>
+  );
+}
+
+const APP_SIGN_INS = [
+  { id: "google", label: "Google", apps: "Gmail, Google Drive and Calendar", envVar: "GOOGLE_CLIENT_ID" },
+  { id: "microsoft", label: "Microsoft", apps: "Outlook and OneDrive", envVar: "MICROSOFT_CLIENT_ID" },
+] as const;
+
+/** One card per app sign-in. Each says whether its OAuth client is configured; none can connect yet. */
+function AppSignIns() {
+  const status = useQuery({ queryKey: ["app-oauth-status"], queryFn: () => getAppOauthStatus() });
+  return (
+    <ul className="mt-3 grid gap-3 sm:grid-cols-2">
+      {APP_SIGN_INS.map((app) => {
+        const configured = app.id === "google" ? status.data?.google : status.data?.microsoft;
+        return (
+          <li key={app.id} className="rounded-xl border border-border bg-card p-4">
+            <p className="font-medium">{app.label}</p>
+            <p className="mt-1 text-sm text-muted-foreground">{app.apps}</p>
+            <p className="mt-3 text-xs text-muted-foreground">
+              {status.isError
+                ? "Couldn't check the server setup."
+                : !status.data
+                  ? "Checking…"
+                  : configured
+                    ? "OAuth app configured. Sign-in is not built yet."
+                    : (
+                        <>
+                          OAuth credentials required (<code className="rounded bg-muted px-1">{app.envVar}</code>)
+                        </>
+                      )}
+            </p>
+            <Button className="mt-3" size="sm" variant="outline" disabled>
+              Connect
+            </Button>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -504,7 +613,7 @@ function ConnectorCard({
       if (!res.ok) throw new Error(res.error);
     },
     onSuccess: () => {
-      toast.success("Scope saved. It applies to the connector's next request.");
+      toast.success("Scope saved. It applies to the agent's next request.");
       setEditing(null);
       onChanged();
     },
@@ -516,7 +625,7 @@ function ConnectorCard({
       if (!res.ok) throw new Error(res.error);
     },
     onSuccess: () => {
-      toast.success(`${connector.displayName} revoked`);
+      toast.success(`${connector.displayName} revoked. Its MCP token and REST keys stop working.`);
       onChanged();
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Could not revoke"),
@@ -587,7 +696,7 @@ function ConnectorCard({
               variant="destructive"
               disabled={revoke.isPending}
               onClick={() => {
-                if (window.confirm(`Revoke ${connector.displayName}? Its token stops working on the next request.`)) {
+                if (window.confirm(`Revoke ${connector.displayName}? Its MCP token and REST keys stop working on the next request.`)) {
                   revoke.mutate();
                 }
               }}
@@ -604,7 +713,9 @@ function ConnectorCard({
             <Button size="sm" variant="outline" disabled={testIt.isPending} onClick={() => testIt.mutate()}>
               {testIt.isPending ? "Testing…" : "Test connection"}
             </Button>
-            <span className="text-xs text-muted-foreground">Runs each granted capability as this agent. Test items are removed straight away.</span>
+            <span className="text-xs text-muted-foreground">
+              Runs each granted capability as this agent. Test writes are rolled back, so nothing is kept.
+            </span>
           </div>
           {checks ? (
             <ul className="mt-2 space-y-1 text-sm">
@@ -621,6 +732,10 @@ function ConnectorCard({
       ) : null}
 
       {active ? (
+        <AgentRestKeys connectorId={connector.id} displayName={connector.displayName} canWrite={hasWriteGrant(connector.grants)} />
+      ) : null}
+
+      {active ? (
         <form
           className="mt-3 flex flex-wrap items-end gap-2 border-t border-border pt-3"
           onSubmit={(e) => {
@@ -631,7 +746,7 @@ function ConnectorCard({
         >
           <div className="min-w-[14rem] flex-1">
             <label htmlFor={`google-${connector.id}`} className="text-xs font-medium text-muted-foreground">
-              Gemini Enterprise Google account
+              Gemini Enterprise Google account (address binding)
             </label>
             <Input
               id={`google-${connector.id}`}
@@ -663,14 +778,15 @@ function ConnectorCard({
             </Button>
           ) : null}
           <p className="w-full text-xs text-muted-foreground">
-            Only this Google account can reach this connector through Gemini Enterprise. Each account can be bound to one active connector.
+            Only this Google account can reach this agent through Gemini Enterprise. This is address binding, not Gemini Enterprise OAuth (Phase 5,
+            not built yet). Each account can be bound to one active agent.
           </p>
         </form>
       ) : null}
 
       {editing ? (
         <>
-          <ScopeListEditor value={editing} onChange={setEditing} tree={tree} sectors={sectors} byId={byId} />
+          <ScopeListEditor value={editing} onChange={setEditing} tree={tree} sectors={sectors} byId={byId} allowRoot />
           <div className="mt-3 flex gap-2">
             <Button
               size="sm"
@@ -710,12 +826,15 @@ function ScopeListEditor({
   tree,
   sectors,
   byId,
+  allowRoot = true,
 }: {
   value: DraftGrant[];
   onChange: (next: DraftGrant[]) => void;
   tree: ConnectorTreeNode[];
   sectors: Sector[];
   byId: Map<string, ConnectorTreeNode>;
+  /** False in the wizard, where "All branches" is its own toggle. */
+  allowRoot?: boolean;
 }) {
   const update = (key: string, patch: Partial<DraftGrant>) =>
     onChange(value.map((g) => (g.key === key ? { ...g, ...patch } : g)));
@@ -736,13 +855,14 @@ function ScopeListEditor({
             tree={tree}
             sectors={sectors}
             byId={byId}
+            allowRoot={allowRoot}
             onPick={(scopeKind, scopeRef) => update(g.key, { scopeKind, scopeRef })}
           />
           <PermissionToggles value={g.permissions} onChange={(permissions) => update(g.key, { permissions })} />
           {g.permissions.execute ? (
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               <label className="text-xs text-muted-foreground">
-                Apps it may act in (Composio slugs, e.g. gmail, slack)
+                Apps it may act in (app slugs, e.g. gmail, slack)
                 <Input
                   className="mt-1"
                   value={g.allowedApps}
@@ -759,7 +879,7 @@ function ScopeListEditor({
                   onChange={(e) => update(g.key, { allowedDomains: e.target.value })}
                 />
               </label>
-              <p className="text-xs text-muted-foreground sm:col-span-2">Every action waits for your approval below.</p>
+              <p className="text-xs text-muted-foreground sm:col-span-2">Every action waits for your approval.</p>
             </div>
           ) : null}
           <ScopePreview scopeKind={g.scopeKind} scopeRef={g.scopeRef} />
@@ -777,12 +897,14 @@ function ScopePicker({
   tree,
   sectors,
   byId,
+  allowRoot,
   onPick,
 }: {
   value: { scopeKind: ScopeKind; scopeRef: string | null };
   tree: ConnectorTreeNode[];
   sectors: Sector[];
   byId: Map<string, ConnectorTreeNode>;
+  allowRoot: boolean;
   onPick: (kind: ScopeKind, ref: string | null) => void;
 }) {
   const [open, setOpen] = useState(value.scopeKind !== "root" && !value.scopeRef);
@@ -875,12 +997,14 @@ function ScopePicker({
             </ul>
           ) : (
             <ul className="mt-2 max-h-80 overflow-y-auto">
-              <li className="flex items-center">
-                <span className="size-6 shrink-0" />
-                <button type="button" className={row("root", null)} onClick={() => pick("root", null)}>
-                  🧠 Full brain <span className="text-xs text-muted-foreground">(everything)</span>
-                </button>
-              </li>
+              {allowRoot ? (
+                <li className="flex items-center">
+                  <span className="size-6 shrink-0" />
+                  <button type="button" className={row("root", null)} onClick={() => pick("root", null)}>
+                    🧠 All branches <span className="text-xs text-muted-foreground">(everything)</span>
+                  </button>
+                </li>
+              ) : null}
               {sectors.map((s) => {
                 const key = `sector:${s.id}`;
                 const kids = children.get(key)?.length ?? 0;
@@ -1005,8 +1129,7 @@ function AuditLog({ connectors }: { connectors: ConnectorSummary[] }) {
         ) : null}
       </div>
       <p className="mt-1 text-sm text-muted-foreground">
-        Every connector request, newest first. The log can't be edited or deleted, and each entry is chained to the one
-        before it.
+        Every agent request, newest first. The log can't be edited or deleted, and each entry is chained to the one before it.
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <select className={select} value={connectorId} onChange={(e) => setConnectorId(e.target.value)} aria-label="Connector">

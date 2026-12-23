@@ -170,7 +170,7 @@ export function buildConnectorServer(deps: ConnectorDeps, who: ConnectorPrincipa
       {
         title: "List apps and sites this connection may act on",
         description:
-          "Apps (Composio toolkit slugs, e.g. gmail) and website domains the owner allowed for actions. Every action waits for the owner's approval.",
+          "Apps (slugs, e.g. gmail) and website domains the owner allowed for actions. Every action waits for the owner's approval.",
         inputSchema: z.object({}).strict(),
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       },
@@ -181,8 +181,9 @@ export function buildConnectorServer(deps: ConnectorDeps, who: ConnectorPrincipa
       {
         title: "Propose an app or browser action",
         description:
-          "Queue an action for the owner to approve. kind=app runs a Composio tool (e.g. app gmail, action GMAIL_SEND_EMAIL) " +
-          "once approved; kind=browser asks the owner's MindMeld Bridge extension to act on an allowed https site. " +
+          "Queue an action for the owner to approve. kind=app names an app tool (e.g. app gmail, action GMAIL_SEND_EMAIL); " +
+          "no app integration is set up on this server yet, so an approved app action fails without running. " +
+          "kind=browser asks the owner's MindMeld Bridge extension to act on an allowed https site. " +
           "context_memory_ids must be memories inside this connection's scope. Nothing runs before approval.",
         inputSchema: z
           .object({

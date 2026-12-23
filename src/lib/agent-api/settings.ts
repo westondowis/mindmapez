@@ -2,7 +2,8 @@
  * /api/settings/api-keys — the owner manages personal API keys. Session auth only: a request that
  * carries an `mm_live_` key is refused, so a leaked key can never mint or revoke keys.
  *
- *   POST   /api/settings/api-keys        {name, scopes?} -> 201 {id,name,prefix,scopes,createdAt,key}
+ *   POST   /api/settings/api-keys        {name, connectorId, scopes?} -> 201 {id,name,prefix,connectorId,scopes,createdAt,key}
+ *          connectorId is the agent (on Helpers and connectors) the key acts as; its grants bound the key.
  *   GET    /api/settings/api-keys        -> {keys: ApiKeySummary[]}   (no digest, no plaintext)
  *   DELETE /api/settings/api-keys/{id}   -> {key: ApiKeySummary} | 404
  */
@@ -13,6 +14,7 @@ import { describeIssues, errorResponse, HttpError, isScriptedCrossSite, json, re
 import {
   API_SCOPES,
   ApiKeyLimitError,
+  ApiKeyConnectorError,
   createApiKey,
   DEFAULT_SCOPES,
   listApiKeys,
@@ -26,6 +28,7 @@ export type SettingsDeps = { sql: Sql; getSessionUserId: SessionResolver };
 export const createKeySchema = z
   .object({
     name: z.string().trim().min(1, "name is required").max(MAX_KEY_NAME),
+    connectorId: z.string().trim().min(1, "connectorId is required").max(100),
     scopes: z
       .array(z.enum(API_SCOPES))
       .min(1)
@@ -73,6 +76,7 @@ export function handleApiKeysCollection(request: Request, deps: SettingsDeps): P
     try {
       const created = await createApiKey(deps.sql, userId, {
         name: parsed.data.name,
+        connectorId: parsed.data.connectorId,
         scopes: parsed.data.scopes ?? DEFAULT_SCOPES,
       });
       return json(
@@ -80,6 +84,7 @@ export function handleApiKeysCollection(request: Request, deps: SettingsDeps): P
           id: created.id,
           name: created.name,
           prefix: created.prefix,
+          connectorId: created.connectorId,
           scopes: created.scopes,
           createdAt: created.createdAt,
           key: created.key,
@@ -88,6 +93,7 @@ export function handleApiKeysCollection(request: Request, deps: SettingsDeps): P
       );
     } catch (err) {
       if (err instanceof ApiKeyLimitError) throw new HttpError(409, "key_limit", err.message);
+      if (err instanceof ApiKeyConnectorError) throw new HttpError(422, "invalid_request", err.message);
       // The dev user of an auth-off sandbox has no "user" row; keys need a real account.
       if (isForeignKeyViolation(err)) throw new HttpError(403, "forbidden", "API keys need a signed-in MindMeld account.");
       throw err;

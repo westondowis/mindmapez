@@ -7,6 +7,7 @@ export const ERROR_CODES = [
   "invalid_api_key",
   "forbidden",
   "insufficient_scope",
+  "outside_grant",
   "not_found",
   "method_not_allowed",
   "payload_too_large",

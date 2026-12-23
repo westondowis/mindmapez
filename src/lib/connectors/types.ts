@@ -16,7 +16,7 @@ export type GrantInput = {
   /** Sector id for `sector`, branch id for `branch`, ignored for `root`. */
   scopeRef: string | null;
   permissions: PermissionFlags;
-  /** Composio toolkit slugs `execute` may reach through this grant (e.g. "gmail"). */
+  /** App slugs (e.g. "gmail") that `execute` may reach through this grant. Approval fails closed until an app integration exists. */
   allowedApps?: string[];
   /** Hostnames the browser bridge may act on through this grant (e.g. "facebook.com"). */
   allowedDomains?: string[];

@@ -1,7 +1,8 @@
 /**
  * Test connection: runs each capability a connector was granted, as that connector, and reports what
- * happened in plain words. Writes create one test item and remove it straight away, so nothing is left
- * in the brain. The check goes through the same grant code the MCP endpoint uses.
+ * happened in plain words. Every check runs inside one database transaction that is always rolled back,
+ * so the test writes are never kept, even when a later check fails. The checks go through the same
+ * grant code the MCP endpoint uses, and their audit rows roll back with them.
  */
 import type { Sql } from "../sql-template.ts";
 import {
@@ -74,36 +75,16 @@ async function writeTarget(
   return null;
 }
 
-/** Removes the test memory and everything the write linked to it. Returns true only when it is gone. */
-async function removeTestMemory(deps: ConnectorDeps, userId: string, id: string): Promise<boolean> {
-  try {
-    await deps.transaction(async (sql) => {
-      await sql`delete from memory_concepts where memory_id = ${id} and user_id = ${userId}`;
-      await sql`delete from connections where source_id = ${id} and user_id = ${userId}`;
-      await sql`delete from memories where id = ${id} and user_id = ${userId}`;
-    });
-    const left = await deps.sql<{ n: number }>`select count(*)::int as n from memories where id = ${id} and user_id = ${userId}`;
-    return Number(left[0]?.n ?? 0) === 0;
-  } catch {
-    return false;
+/** Thrown inside the probe transaction so that every write it made is rolled back. */
+class ProbeRollback extends Error {
+  constructor() {
+    super("test connection: roll back the probe");
+    this.name = "ProbeRollback";
   }
 }
 
-/** Removes the test suggestion from the review queue. Returns true only when it is gone. */
-async function removeTestReview(deps: ConnectorDeps, userId: string, id: string): Promise<boolean> {
-  try {
-    await deps.transaction(async (sql) => {
-      await sql`delete from pending_reviews where id = ${id} and user_id = ${userId}`;
-    });
-    const left = await deps.sql<{ n: number }>`select count(*)::int as n from pending_reviews where id = ${id} and user_id = ${userId}`;
-    return Number(left[0]?.n ?? 0) === 0;
-  } catch {
-    return false;
-  }
-}
-
-/** Runs every capability check for one connector principal. Checks run in page order. */
-export async function runConnectionTest(deps: ConnectorDeps, who: ConnectorPrincipal): Promise<CapabilityCheck[]> {
+/** Runs every capability check against `deps`. The caller decides whether the writes are kept. */
+async function runChecks(deps: ConnectorDeps, who: ConnectorPrincipal): Promise<CapabilityCheck[]> {
   const perms = await effectivePermissions(deps.sql, who);
   const has = (p: Permission) => perms.has(p);
   const checks: CapabilityCheck[] = [];
@@ -139,13 +120,12 @@ export async function runConnectionTest(deps: ConnectorDeps, who: ConnectorPrinc
         targetBranchId: target,
         kind: "memory",
         title: TEST_TITLE,
-        body: "Written by Test connection and removed straight away.",
+        body: "Written by Test connection. It is rolled back, so nothing is kept.",
         mode: "direct",
       });
       if (!res.ok) add("write_direct", "failed", explain(res.error));
       else if (res.data.status !== "created") add("write_direct", "failed", "The write did not save directly.");
-      else if (await removeTestMemory(deps, who.userId, res.data.id)) add("write_direct", "passed", "Saved a test memory and removed it.");
-      else add("write_direct", "failed", `Saved a test memory, but could not remove it. Delete "${TEST_TITLE}" by hand.`);
+      else add("write_direct", "passed", "Saved a test memory. It was rolled back, so nothing is kept.");
     }
   }
 
@@ -158,13 +138,12 @@ export async function runConnectionTest(deps: ConnectorDeps, who: ConnectorPrinc
         targetBranchId: target,
         kind: "memory",
         title: TEST_TITLE,
-        body: "Suggested by Test connection and withdrawn straight away.",
+        body: "Suggested by Test connection. It is rolled back, so nothing is kept.",
         mode: "review",
       });
       if (!res.ok) add("write_review", "failed", explain(res.error));
       else if (res.data.status !== "pending_review") add("write_review", "failed", "The suggestion did not reach the review queue.");
-      else if (await removeTestReview(deps, who.userId, res.data.review_id)) add("write_review", "passed", "Suggested a memory and withdrew it.");
-      else add("write_review", "failed", `Suggested a memory, but could not withdraw it. Reject "${TEST_TITLE}" in your review queue.`);
+      else add("write_review", "passed", "Suggested a memory. It was rolled back, so nothing is kept.");
     }
   }
 
@@ -172,6 +151,24 @@ export async function runConnectionTest(deps: ConnectorDeps, who: ConnectorPrinc
   else add("execute", "untested", "App actions need direct sign-in, which is not built yet. Nothing was run.");
 
   return checks;
+}
+
+/**
+ * Runs every check for one connector principal inside a transaction that is always rolled back.
+ * Nothing the checks write survives, whatever they report.
+ */
+export async function runConnectionTest(deps: ConnectorDeps, who: ConnectorPrincipal): Promise<CapabilityCheck[]> {
+  const out: { checks: CapabilityCheck[] } = { checks: [] };
+  try {
+    await deps.transaction(async (tx) => {
+      const probe: ConnectorDeps = { sql: tx, transaction: async (fn) => fn(tx), rls: deps.rls };
+      out.checks = await runChecks(probe, who);
+      throw new ProbeRollback();
+    });
+  } catch (err) {
+    if (!(err instanceof ProbeRollback)) throw err;
+  }
+  return out.checks;
 }
 
 /** Loads an active agent connector the owner controls and runs its checks. */

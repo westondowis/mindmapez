@@ -38,9 +38,9 @@ export function buildOpenApiDocument(serverUrl: string = DEFAULT_PUBLIC_URL) {
               description: "Memory created.",
               content: { "application/json": { schema: ref("IngestResponse") } },
             },
+            "202": { description: "Queued for the owner's review (the agent has write_review on that branch)." },
             "401": errorRef("Unauthorized"),
             "403": errorRef("Forbidden"),
-            "404": errorRef("NotFound"),
             "413": errorRef("PayloadTooLarge"),
             "422": errorRef("ValidationError"),
           },
@@ -81,7 +81,7 @@ export function buildOpenApiDocument(serverUrl: string = DEFAULT_PUBLIC_URL) {
         get: {
           operationId: "listBranches",
           summary: "List branches",
-          description: "Every branch in the brain with its parent, sector and memory count. Needs brain:read.",
+          description: "Every branch this agent's grants allow, with its parent, sector and memory count. Needs brain:read.",
           responses: {
             "200": { description: "All branches.", content: { "application/json": { schema: ref("BranchList") } } },
             "401": errorRef("Unauthorized"),
@@ -93,7 +93,7 @@ export function buildOpenApiDocument(serverUrl: string = DEFAULT_PUBLIC_URL) {
         get: {
           operationId: "getBranch",
           summary: "Read a branch",
-          description: "One branch, its direct children and the memories anchored to it, newest first. Needs brain:read.",
+          description: "One branch the agent may read, its children and the memories it owns. Other branches get 403 outside_grant. Needs brain:read.",
           parameters: [
             { name: "branchId", in: "path", required: true, description: "Branch id.", schema: { type: "string", maxLength: 100 } },
             {
@@ -108,7 +108,6 @@ export function buildOpenApiDocument(serverUrl: string = DEFAULT_PUBLIC_URL) {
             "200": { description: "The branch.", content: { "application/json": { schema: ref("BranchDetail") } } },
             "401": errorRef("Unauthorized"),
             "403": errorRef("Forbidden"),
-            "404": errorRef("NotFound"),
             "422": errorRef("ValidationError"),
           },
         },
@@ -233,6 +232,7 @@ export function buildOpenApiDocument(serverUrl: string = DEFAULT_PUBLIC_URL) {
                     "invalid_api_key",
                     "forbidden",
                     "insufficient_scope",
+                    "outside_grant",
                     "not_found",
                     "method_not_allowed",
                     "payload_too_large",
@@ -253,10 +253,9 @@ export function buildOpenApiDocument(serverUrl: string = DEFAULT_PUBLIC_URL) {
           content: { "application/json": { schema: ref("Error") } },
         },
         Forbidden: {
-          description: "The key lacks the required scope, or the plan limit is reached.",
+          description: "The key lacks the required scope, its agent's grants do not allow that branch (outside_grant), or the plan limit is reached.",
           content: { "application/json": { schema: ref("Error") } },
         },
-        NotFound: { description: "No such branch in this brain.", content: { "application/json": { schema: ref("Error") } } },
         PayloadTooLarge: { description: "Body over 1 MB.", content: { "application/json": { schema: ref("Error") } } },
         ValidationError: { description: "Invalid input.", content: { "application/json": { schema: ref("Error") } } },
       },
