@@ -34,6 +34,7 @@ import {
   type ConnectorTreeNode,
 } from "@/lib/server/connectors";
 import { getAppOauthStatus } from "@/lib/server/app-oauth";
+import { decidePendingAction, listPendingActions } from "@/lib/server/actions";
 import { listHubAgents } from "@/lib/server/hub";
 import { cn, formatRelative } from "@/lib/utils";
 import { EmojiGlyph } from "@/components/emoji-glyph";
@@ -402,6 +403,8 @@ function ConnectorsPage() {
           title="Helpers and connectors"
           description="Connect the agents, models and apps you use. Each agent sees only what you grant it, and every action it takes is logged below."
         />
+
+        <PendingApprovals />
 
         <SectionTitle
           title="Agents"
@@ -1108,6 +1111,67 @@ const STATUS_LABEL: Record<AuditStatus, string> = {
   error: "Error",
   pending_approval: "Waiting for review",
 };
+
+const PENDING_QUERY = ["pending-actions"];
+
+/**
+ * Actions agents proposed that wait for the owner. Nothing runs until approved.
+ * Renders nothing when the queue is empty, so there is no placeholder to maintain.
+ * App actions have no integration on this server yet, so they can only be rejected.
+ */
+function PendingApprovals() {
+  const qc = useQueryClient();
+  const actions = useQuery({
+    queryKey: PENDING_QUERY,
+    queryFn: () => listPendingActions(),
+    refetchInterval: 15_000,
+  });
+  const decide = useMutation({
+    mutationFn: (v: { id: string; approve: boolean }) => decidePendingAction({ data: v }),
+    onSuccess: (res, v) => {
+      if (res.ok) toast.success(v.approve ? "Approved." : "Rejected.");
+      else toast.error(res.error || "That action could not be updated.");
+      void qc.invalidateQueries({ queryKey: PENDING_QUERY });
+      void qc.invalidateQueries({ queryKey: ["connector-audit"] });
+    },
+    onError: () => toast.error("Could not reach the server."),
+  });
+  const pending = (actions.data ?? []).filter((a) => a.status === "pending");
+  if (!pending.length) return null;
+  return (
+    <section className="mt-4 rounded-xl border border-highlight/60 bg-card p-5" aria-live="polite">
+      <h2 className="font-display text-xl">Waiting for your approval</h2>
+      <p className="mt-1 text-sm text-muted-foreground">An agent asked to do these. Nothing runs until you approve it.</p>
+      <ul className="mt-3 divide-y divide-border">
+        {pending.map((a) => {
+          const busy = decide.isPending && decide.variables?.id === a.id;
+          const canApprove = a.kind === "browser";
+          return (
+            <li key={a.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 text-sm">
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{a.summary || a.action || "Proposed action"}</p>
+                <p className="text-xs text-muted-foreground">
+                  {a.connectorName ?? "Agent"} · {formatRelative(a.createdAt)}
+                  {canApprove ? null : " · No app integration on this server yet"}
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => decide.mutate({ id: a.id, approve: false })}>
+                  Reject
+                </Button>
+                {canApprove ? (
+                  <Button size="sm" variant="highlight" disabled={busy} onClick={() => decide.mutate({ id: a.id, approve: true })}>
+                    Approve
+                  </Button>
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 
 function AuditLog({ connectors }: { connectors: ConnectorSummary[] }) {
   const [connectorId, setConnectorId] = useState<string>("");
