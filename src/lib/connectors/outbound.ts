@@ -5,7 +5,8 @@
  * the owner approves it on /connectors:
  *
  *   connector --propose_action--> pending_actions (pending)
- *   owner approves --> app action: run through the provider (Composio) now
+ *   owner approves --> app action: run through a configured app provider now (none is set up,
+ *                      so it fails closed)
  *                  --> browser action: queued for the MindMeld Bridge extension
  *
  * Proposals are checked against the grant at propose time AND again at approve
@@ -29,7 +30,7 @@ export type AppConnection = { app: string; active: boolean; accountId: string | 
 
 export type ExecuteResult = { ok: boolean; data: unknown; error: string | null; logId: string | null };
 
-/** What the hub needs from an integration platform. Composio is the first. */
+/** What the hub needs from an app integration platform. None is wired up; app approvals fail closed until one is. */
 export interface AppProvider {
   name: string;
   configured(): boolean;
@@ -185,7 +186,7 @@ export async function proposeAction(
       await s.tx`
         insert into pending_actions (id, user_id, connector_id, grant_id, kind, provider, app_slug, action_slug,
           arguments_json, context_memory_ids, summary)
-        values (${id}, ${who.userId}, ${who.connectorId}, ${grantId}, 'app', 'composio', ${target}, ${input.action},
+        values (${id}, ${who.userId}, ${who.connectorId}, ${grantId}, 'app', null, ${target}, ${input.action},
           ${JSON.stringify(input.arguments ?? {})}::jsonb, ${memoryIds}::text[], ${summary})
       `;
     } else {
@@ -329,7 +330,7 @@ export async function decideAction(
 
   if (!provider?.configured()) {
     await sql`update pending_actions set status = 'failed', error = 'provider_not_configured' where id = ${a.id}`;
-    return { ok: false, error: "Composio isn't configured on this server." };
+    return { ok: false, error: "No app integration is configured on this server." };
   }
   const args = (typeof a.arguments_json === "string" ? JSON.parse(a.arguments_json) : a.arguments_json) as Record<string, unknown>;
   let out: ExecuteResult;

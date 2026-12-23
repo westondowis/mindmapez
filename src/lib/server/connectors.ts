@@ -8,8 +8,10 @@ import {
   previewScope as previewScopeCore,
   revokeConnector as revokeConnectorCore,
   saveGrants as saveGrantsCore,
+  setConnectorGoogleEmail as setGoogleEmailCore,
   verifyAuditChain,
 } from "@/lib/connectors/admin";
+import { testConnectorFor } from "@/lib/connectors/test-connection";
 import { cleanDomains, cleanSlugs } from "@/lib/connectors/types";
 import type { AuditStatus, GrantInput, PermissionFlags, ScopeKind } from "@/lib/connectors/types";
 import { getSql, withTransaction } from "@/lib/db";
@@ -110,6 +112,16 @@ export const revokeConnector = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => revokeConnectorCore(withTransaction, context.userId, data.connectorId));
 
+export const setConnectorGoogleEmail = createServerFn({ method: "POST" })
+  .validator((input: { connectorId: string; googleEmail: string | null }) => ({
+    connectorId: String(input?.connectorId ?? ""),
+    googleEmail: input?.googleEmail == null ? null : String(input.googleEmail),
+  }))
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) =>
+    setGoogleEmailCore(withTransaction, context.userId, data.connectorId, data.googleEmail),
+  );
+
 export const listConnectorAudit = createServerFn({ method: "GET" })
   .validator((input: { connectorId?: string | null; status?: AuditStatus | null } | undefined) => ({
     connectorId: typeof input?.connectorId === "string" && input.connectorId ? input.connectorId : null,
@@ -132,3 +144,11 @@ export const previewConnectorScope = createServerFn({ method: "POST" })
   }))
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => previewScopeCore(await getSql(), context.userId, data));
+
+/** Runs each granted capability as the connector and reports the result. Owner-only. */
+export const testConnector = createServerFn({ method: "POST" })
+  .validator((input: { connectorId: string }) => ({ connectorId: String(input?.connectorId ?? "") }))
+  .middleware([authMiddleware])
+  .handler(async ({ context, data }) =>
+    testConnectorFor({ sql: await getSql(), transaction: withTransaction }, context.userId, data.connectorId),
+  );

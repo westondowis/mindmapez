@@ -45,8 +45,9 @@ export function DriveBackupCard() {
         () => save.mutate(asNewCopy),
         (r) => {
           const label = asNewCopy ? "Saved a new copy to Google Drive" : r.created ? "Saved MindMesh.json to Google Drive" : "Overwrote MindMesh.json in Google Drive";
-          if (r.datasetsNotReady > 0) {
-            toast.warning(`${label}. ${r.datasetsNotReady} dataset(s) were still processing and are not included.`);
+          const notReady = r.datasetsNotReady ?? 0;
+          if (notReady > 0) {
+            toast.warning(`${label}. ${notReady} dataset(s) were still processing and are not included.`);
           } else {
             toast.success(label);
           }

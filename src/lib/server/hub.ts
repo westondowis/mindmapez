@@ -54,3 +54,13 @@ export const previewHubContext = createServerFn({ method: "POST" })
   .validator((input: { agentId: string; query: string }) => input)
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => hub.previewContext(await deps(), context.userId, data.agentId, data.query));
+
+/** Checks a model key before it is saved. Owner-only; the key is never returned or logged. */
+export const testHubKey = createServerFn({ method: "POST" })
+  .validator((input: { provider: string; baseUrl?: string | null; apiKey: string }) => ({
+    provider: String(input?.provider ?? ""),
+    baseUrl: input?.baseUrl == null ? null : String(input.baseUrl),
+    apiKey: String(input?.apiKey ?? ""),
+  }))
+  .middleware([authMiddleware])
+  .handler(async ({ data }) => hub.testModelKey(data));

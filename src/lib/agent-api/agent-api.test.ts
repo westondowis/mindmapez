@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
+import { createConnector, revokeConnector } from "../connectors/admin.ts";
 import { addBranch, addMemory, openTestDb, type TestDb } from "../connectors/test-harness.ts";
+import type { GrantInput, PermissionFlags } from "../connectors/types.ts";
 import { syncMemoryTags } from "../tags-core.ts";
 import { resolveAgentOrSessionUser } from "./auth.ts";
 import {
@@ -26,6 +28,30 @@ let db: TestDb;
 /** Session cookie stand-in: `x-test-session: <userId>`. */
 const sessionFrom = async (request: Request) => request.headers.get("x-test-session");
 
+/** A permission set with only the named flags on. */
+function flags(on: Partial<PermissionFlags>): PermissionFlags {
+  return { read: false, search: false, write_review: false, write_direct: false, execute: false, ...on };
+}
+
+/** A whole-brain grant (the root of the tree) with the given flags. */
+function wholeBrain(on: Partial<PermissionFlags>): GrantInput {
+  return { scopeKind: "root", scopeRef: null, permissions: flags(on) };
+}
+
+/** An agent connector holding `grants`. Every REST key belongs to one of these. */
+async function agentConnector(userId: string, name: string, grants: GrantInput[]): Promise<string> {
+  const connector = await createConnector(db.transaction, userId, { displayName: name, grants });
+  if (!connector.ok) throw new Error(connector.error);
+  return connector.connectorId;
+}
+
+/** A REST key bound to a fresh agent connector. */
+async function agentKey(userId: string, name: string, scopes: ("brain:read" | "brain:write")[], grants: GrantInput[]) {
+  const connectorId = await agentConnector(userId, name, grants);
+  const key = await createApiKey(db.sql, userId, { name, scopes, connectorId });
+  return { id: key.id, key: key.key, connectorId };
+}
+
 /**
  * The memory pipeline's persistence steps (insert, tag sync, pinned-branch link) without the LLM
  * organizer, which needs network access. Production wires createMemoryForUser instead.
@@ -50,6 +76,7 @@ const extracted: string[] = [];
 function deps(overrides: Partial<V1Deps> = {}): V1Deps {
   return {
     sql: db.sql,
+    transaction: db.transaction,
     getSessionUserId: sessionFrom,
     createMemory: testPipeline,
     extractLink: async (url) => {
@@ -142,7 +169,7 @@ describe("migration 0021_api_keys", () => {
   });
   test("deleting the user cascades to their keys", async () => {
     await addUser("doomed-user");
-    await createApiKey(db.sql, "doomed-user", { name: "temp", scopes: ["brain:read"] });
+    await agentKey("doomed-user", "temp", ["brain:read"], [wholeBrain({ read: true, search: true })]);
     await db.sql`delete from "user" where id = 'doomed-user'`;
     const left = await db.sql<{ n: number }>`select count(*)::int as n from api_keys where user_id = 'doomed-user'`;
     assert.equal(left[0]!.n, 0);
@@ -150,18 +177,24 @@ describe("migration 0021_api_keys", () => {
 });
 
 describe("key store + resolveAgentOrSessionUser", () => {
-  test("valid key resolves its owner with its scopes and stamps last_used_at", async () => {
-    const created = await createApiKey(db.sql, ALICE, { name: "agent", scopes: ["brain:read", "brain:write"] });
+  test("valid key resolves its owner with its scopes and connector, and stamps last_used_at", async () => {
+    const created = await agentKey(ALICE, "agent", ["brain:read", "brain:write"], [wholeBrain({ read: true, search: true, write_direct: true })]);
     const before = await db.sql<{ last_used_at: unknown; key_hash: string }>`select last_used_at, key_hash from api_keys where id = ${created.id}`;
     assert.equal(before[0]!.last_used_at, null);
     assert.equal(before[0]!.key_hash, hashApiKey(created.key));
     const who = await resolveAgentOrSessionUser(req("GET", "/api/v1/branches", { key: created.key }), deps());
-    assert.deepEqual(who, { userId: ALICE, via: "api_key", scopes: ["brain:read", "brain:write"], keyId: created.id });
+    assert.equal(who?.userId, ALICE);
+    assert.equal(who?.via, "api_key");
+    assert.deepEqual(who?.scopes, ["brain:read", "brain:write"]);
+    assert.equal(who?.keyId, created.id);
+    assert.equal(who?.connector?.connectorId, created.connectorId);
+    assert.equal(who?.connector?.userId, ALICE);
+    assert.equal(who?.connector?.displayName, "agent");
     const afterRow = await db.sql<{ last_used_at: unknown }>`select last_used_at from api_keys where id = ${created.id}`;
     assert.ok(afterRow[0]!.last_used_at, "last_used_at set on first use");
   });
   test("unknown, malformed and revoked keys resolve to null; Bearer never falls back to the session", async () => {
-    const created = await createApiKey(db.sql, ALICE, { name: "soon revoked", scopes: ["brain:read"] });
+    const created = await agentKey(ALICE, "soon revoked", ["brain:read"], [wholeBrain({ read: true, search: true })]);
     const unknown = generateApiKey().key;
     assert.equal(await resolveAgentOrSessionUser(req("GET", "/", { key: unknown, session: ALICE }), deps()), null);
     assert.equal(await resolveAgentOrSessionUser(req("GET", "/", { auth: "Bearer nope", session: ALICE }), deps()), null);
@@ -179,12 +212,13 @@ describe("key store + resolveAgentOrSessionUser", () => {
     assert.equal(await resolveAgentOrSessionUser(req("GET", "/"), deps()), null);
   });
   test("revoke is owner-only and listing never exposes the digest", async () => {
-    const created = await createApiKey(db.sql, ALICE, { name: "mine", scopes: ["brain:read"] });
+    const created = await agentKey(ALICE, "mine", ["brain:read"], [wholeBrain({ read: true, search: true })]);
     assert.equal(await revokeApiKey(db.sql, BOB, created.id), null);
     const list = await listApiKeys(db.sql, ALICE);
     const row = list.find((k) => k.id === created.id)!;
     assert.equal(row.revokedAt, null);
-    assert.deepEqual(Object.keys(row).sort(), ["createdAt", "id", "lastUsedAt", "name", "prefix", "revokedAt", "scopes"]);
+    assert.equal(row.connectorId, created.connectorId);
+    assert.deepEqual(Object.keys(row).sort(), ["connectorId", "createdAt", "id", "lastUsedAt", "name", "prefix", "revokedAt", "scopes"]);
     assert.ok(!JSON.stringify(list).includes(hashApiKey(created.key)));
     assert.ok(!JSON.stringify(list).includes(created.key));
   });
@@ -197,11 +231,16 @@ describe("/api/settings/api-keys", () => {
     const res = path === "/api/settings/api-keys" ? await handleApiKeysCollection(r, sdeps()) : await handleApiKeyItem(r, sdeps(), decodeURIComponent(path.split("/").pop()!));
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   };
+  let bobConnector: string;
+  before(async () => {
+    bobConnector = await agentConnector(BOB, "Bob agent", [wholeBrain({ read: true, search: true, write_direct: true })]);
+  });
 
   test("create returns the plaintext once; list shows prefix only; delete revokes", async () => {
-    const created = await settings("POST", "/api/settings/api-keys", { session: BOB, body: { name: "Bob bot" } });
+    const created = await settings("POST", "/api/settings/api-keys", { session: BOB, body: { name: "Bob bot", connectorId: bobConnector } });
     assert.equal(created.status, 201);
-    assert.deepEqual(Object.keys(created.body).sort(), ["createdAt", "id", "key", "name", "prefix", "scopes"]);
+    assert.deepEqual(Object.keys(created.body).sort(), ["connectorId", "createdAt", "id", "key", "name", "prefix", "scopes"]);
+    assert.equal(created.body.connectorId, bobConnector);
     assert.match(created.body.key, /^mm_live_/);
     assert.deepEqual(created.body.scopes, ["brain:read", "brain:write"]);
     const listed = await settings("GET", "/api/settings/api-keys", { session: BOB });
@@ -216,10 +255,11 @@ describe("/api/settings/api-keys", () => {
     assert.equal((await call("GET", "/api/v1/branches", { key: created.body.key })).status, 401);
   });
   test("read-only scope, validation, auth and key-holder refusal", async () => {
-    const ro = await settings("POST", "/api/settings/api-keys", { session: BOB, body: { name: "reader", scopes: ["brain:read"] } });
+    const ro = await settings("POST", "/api/settings/api-keys", { session: BOB, body: { name: "reader", connectorId: bobConnector, scopes: ["brain:read"] } });
     assert.deepEqual(ro.body.scopes, ["brain:read"]);
-    assert.equal((await settings("POST", "/api/settings/api-keys", { session: BOB, body: { name: "" } })).status, 422);
-    assert.equal((await settings("POST", "/api/settings/api-keys", { session: BOB, body: { name: "x", scopes: ["root"] } })).status, 422);
+    assert.equal((await settings("POST", "/api/settings/api-keys", { session: BOB, body: { name: "", connectorId: bobConnector } })).status, 422);
+    assert.equal((await settings("POST", "/api/settings/api-keys", { session: BOB, body: { name: "x", connectorId: bobConnector, scopes: ["root"] } })).status, 422);
+    assert.equal((await settings("POST", "/api/settings/api-keys", { session: BOB, body: { name: "no agent" } })).status, 422);
     assert.equal((await settings("POST", "/api/settings/api-keys", { session: BOB, body: "{oops" })).status, 422);
     assert.equal((await settings("GET", "/api/settings/api-keys")).status, 401);
     const viaKey = await settings("GET", "/api/settings/api-keys", { key: ro.body.key, session: BOB });
@@ -227,17 +267,30 @@ describe("/api/settings/api-keys", () => {
     assert.equal(viaKey.body.error.code, "unauthorized");
     const crossSite = await settings("POST", "/api/settings/api-keys", {
       session: BOB,
-      body: { name: "csrf" },
+      body: { name: "csrf", connectorId: bobConnector },
       headers: { "sec-fetch-site": "same-site" },
     });
     assert.equal(crossSite.status, 403);
-    const noUserRow = await settings("POST", "/api/settings/api-keys", { session: "dev-user", body: { name: "dev" } });
-    assert.equal(noUserRow.status, 403);
+    // A session with no user row owns no connector, so the ownership check refuses the bind before any key is written.
+    const noUserRow = await settings("POST", "/api/settings/api-keys", { session: "dev-user", body: { name: "dev", connectorId: bobConnector } });
+    assert.equal(noUserRow.status, 422);
+    assert.equal(noUserRow.body.error.code, "invalid_request");
+  });
+  test("a key can only be bound to the caller's own active agent", async () => {
+    const aliceAgent = await agentConnector(ALICE, "Alice agent", [wholeBrain({ read: true, search: true })]);
+    const foreign = await settings("POST", "/api/settings/api-keys", { session: BOB, body: { name: "stolen", connectorId: aliceAgent } });
+    assert.equal(foreign.status, 422);
+    assert.equal(foreign.body.error.code, "invalid_request");
+    const gone = await agentConnector(BOB, "Retired agent", [wholeBrain({ read: true, search: true })]);
+    await revokeConnector(db.transaction, BOB, gone);
+    const retired = await settings("POST", "/api/settings/api-keys", { session: BOB, body: { name: "retired", connectorId: gone } });
+    assert.equal(retired.status, 422);
   });
   test("active key cap", async () => {
     await addUser("cap-user");
-    for (let i = 0; i < MAX_ACTIVE_KEYS; i += 1) await createApiKey(db.sql, "cap-user", { name: `k${i}`, scopes: ["brain:read"] });
-    const over = await settings("POST", "/api/settings/api-keys", { session: "cap-user", body: { name: "one too many" } });
+    const capAgent = await agentConnector("cap-user", "cap agent", [wholeBrain({ read: true, search: true })]);
+    for (let i = 0; i < MAX_ACTIVE_KEYS; i += 1) await createApiKey(db.sql, "cap-user", { name: `k${i}`, scopes: ["brain:read"], connectorId: capAgent });
+    const over = await settings("POST", "/api/settings/api-keys", { session: "cap-user", body: { name: "one too many", connectorId: capAgent } });
     assert.equal(over.status, 409);
     assert.equal(over.body.error.code, "key_limit");
   });
@@ -252,14 +305,18 @@ describe("/api/v1", () => {
   let bobBranch: string;
 
   before(async () => {
-    rw = (await createApiKey(db.sql, ALICE, { name: "rw", scopes: ["brain:read", "brain:write"] })).key;
-    ro = (await createApiKey(db.sql, ALICE, { name: "ro", scopes: ["brain:read"] })).key;
-    bobKey = (await createApiKey(db.sql, BOB, { name: "bob", scopes: ["brain:read", "brain:write"] })).key;
+    // Each agent is one connector with its own grants. The whole-brain agents here hold a root grant.
+    rw = (await agentKey(ALICE, "rw", ["brain:read", "brain:write"], [wholeBrain({ read: true, search: true, write_direct: true })])).key;
+    ro = (await agentKey(ALICE, "ro", ["brain:read"], [wholeBrain({ read: true, search: true })])).key;
+    bobKey = (await agentKey(BOB, "bob", ["brain:read", "brain:write"], [wholeBrain({ read: true, search: true, write_direct: true })])).key;
     aliceBranch = await addBranch(db.sql, ALICE, "Real Estate", { sectorId: "frontal" });
     aliceChild = await addBranch(db.sql, ALICE, "Wholesaling", { parentId: aliceBranch, sectorId: "frontal" });
     bobBranch = await addBranch(db.sql, BOB, "Bob secrets", { sectorId: "temporal" });
-    await addMemory(db.sql, ALICE, "Cap rate notes", [aliceBranch], { body: "NOI over price" });
-    await addMemory(db.sql, BOB, "Bob zeppelin plan", [bobBranch], { body: "zeppelins are bob's" });
+    // addMemory links a memory to a branch without naming its owner; set the owner the way a filed memory has one.
+    const cap = await addMemory(db.sql, ALICE, "Cap rate notes", [aliceBranch], { body: "NOI over price" });
+    await db.sql`update memories set owner_branch_id = ${aliceBranch} where id = ${cap}`;
+    const bobPlan = await addMemory(db.sql, BOB, "Bob zeppelin plan", [bobBranch], { body: "zeppelins are bob's" });
+    await db.sql`update memories set owner_branch_id = ${bobBranch} where id = ${bobPlan}`;
   });
 
   test("401 for missing, malformed, unknown and revoked keys, with the JSON error shape", async () => {
@@ -272,7 +329,7 @@ describe("/api/v1", () => {
       assert.equal(r.status, 401, auth);
       assert.equal(r.body!.error.code, "invalid_api_key");
     }
-    const tmp = await createApiKey(db.sql, ALICE, { name: "tmp", scopes: ["brain:read"] });
+    const tmp = await agentKey(ALICE, "tmp", ["brain:read"], [wholeBrain({ read: true, search: true })]);
     assert.equal((await call("GET", "/api/v1/branches", { key: tmp.key })).status, 200);
     await revokeApiKey(db.sql, ALICE, tmp.id);
     assert.equal((await call("GET", "/api/v1/branches", { key: tmp.key })).status, 401);
@@ -334,7 +391,9 @@ describe("/api/v1", () => {
       assert.equal(r.body!.error.code, "invalid_request");
     }
     assert.equal((await call("POST", "/api/v1/ingest", { key: rw, body: "not json" })).status, 422);
-    assert.equal((await call("POST", "/api/v1/ingest", { key: rw, body: { text: "x", branchId: bobBranch } })).status, 404);
+    const foreignWrite = await call("POST", "/api/v1/ingest", { key: rw, body: { text: "x", branchId: bobBranch } });
+    assert.equal(foreignWrite.status, 403);
+    assert.equal(foreignWrite.body!.error.code, "outside_grant");
     const big = await call("POST", "/api/v1/ingest", { key: rw, body: { text: "x".repeat(1_000_001) } });
     assert.equal(big.status, 413);
   });
@@ -385,10 +444,13 @@ describe("/api/v1", () => {
     assert.ok(titles.includes("Cap rate notes") && titles.includes("Zeppelin deal memo"));
     assert.equal((await call("GET", `/api/v1/branches/${aliceBranch}?limit=1`, { key: ro })).body!.memories.length, 1);
 
+    // Another user's branch and a missing branch give the same answer, so the response reveals nothing.
     const foreign = await call("GET", `/api/v1/branches/${bobBranch}`, { key: ro });
-    assert.equal(foreign.status, 404);
-    assert.equal(foreign.body!.error.code, "not_found");
-    assert.equal((await call("GET", "/api/v1/branches/does-not-exist", { key: ro })).status, 404);
+    assert.equal(foreign.status, 403);
+    assert.equal(foreign.body!.error.code, "outside_grant");
+    const missingBranch = await call("GET", "/api/v1/branches/does-not-exist", { key: ro });
+    assert.equal(missingBranch.status, 403);
+    assert.equal(missingBranch.body!.error.code, "outside_grant");
   });
 
   test("session callers work same-origin, are refused cross-site", async () => {

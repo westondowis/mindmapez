@@ -19,7 +19,17 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v6.2.0: personal API keys (mm_live_ Bearer) + agent REST API /api/v1/* with an OpenAPI 3.1 spec.
 // v6.6.0: model hub (/hub): connect Claude/GPT/Gemini, per-model branch, chats saved as memories, grant-gated context, voice "ask <model>".
 // v6.7.0: tag duplicate review (spelling variants flagged, user merges or keeps both).
-export const BRAIN_BUILD = "v6.11.7";
+// v6.11.8: multi-model LLM provider layer (src/lib/llm: Gemini on @google/genai, OpenAI-compatible, model router); /mcp accepts Google OAuth tokens (fail-closed until connector mapping lands).
+// v6.11.9: CI fixes: drive backup toast is null-safe (datasetsNotReady is optional).
+// v6.11.10: CI build fix: Gemini SDK module name held in a variable until @google/genai is installed (see llm/gemini.ts).
+// v6.11.11: /mcp resolves a Google OAuth token to the connector whose owner bound that account on /connectors (connectors.google_email, migration 0026); unbound accounts are refused.
+// v6.11.12: version bump for a fresh deploy of the v6.11.11 Google account binding (no functional change).
+// v6.12.0: Helpers and connectors page (/connectors): agent wizard with first-time steps and full-access confirm, Test connection per agent, model keys with Test key, Settings points to one card.
+// v6.13.0: agents are one connector each: REST keys bind to a connector (migration 0027; legacy keys revoked), REST reads and writes follow the connector's grants (403 outside_grant), All branches is a wizard toggle, Composio and app-hub removed (Apps shows the OAuth state), Test connection runs in a rolled-back transaction.
+// v6.13.1: brand-check tests check the og skill only (AGENTS.md documents MindMeld now); @composio/core dependency removed from package.json and the lockfile.
+// v6.13.2: REST direct writes return the full Memory shape; migration rollback chain drops 0027 before connectors.
+// v6.13.3: Pending Approvals card on Helpers and connectors (approve or reject agent-proposed browser actions); connector token parser accepts only the exact mm_ + 43 shape.
+export const BRAIN_BUILD = "v6.13.3";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;

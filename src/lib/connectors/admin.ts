@@ -24,8 +24,12 @@ export type ConnectorGrant = {
 
 export type ConnectorSummary = {
   id: string;
+  /** "mcp_static" for agent connectors; "model_agent" for models (listed under Models). */
+  kind: string;
   displayName: string;
   tokenPrefix: string | null;
+  /** Google account that Gemini Enterprise may use to reach this connector, or null. */
+  googleEmail: string | null;
   status: "active" | "revoked";
   policyVersion: number;
   createdAt: string;
@@ -171,18 +175,58 @@ export async function revokeConnector(
   });
 }
 
+/** Lower-cases and checks the shape of an address used for Google matching. Null if it is not plausible. */
+export function normalizeGoogleEmail(raw: string): string | null {
+  const email = raw.trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return null;
+  return email;
+}
+
+/**
+ * Sets the Google account that Gemini Enterprise may use to reach this connector, or clears it
+ * with null. Only the owner can set it, only on an active connector, and one address maps to
+ * one active connector.
+ */
+export async function setConnectorGoogleEmail(
+  transaction: TxRunner,
+  userId: string,
+  connectorId: string,
+  rawEmail: string | null,
+): Promise<{ ok: true; googleEmail: string | null } | { ok: false; error: string }> {
+  const googleEmail = rawEmail === null ? null : normalizeGoogleEmail(rawEmail);
+  if (rawEmail !== null && googleEmail === null) return { ok: false, error: "Enter a valid Google account email." };
+  return transaction(async (sql) => {
+    const owned = await sql<{ id: string }>`
+      select id from connectors where id = ${connectorId} and user_id = ${userId} and status = 'active'
+    `;
+    if (!owned.length) return { ok: false as const, error: "Connector not found or already revoked." };
+    if (googleEmail) {
+      const taken = await sql<{ id: string }>`
+        select id from connectors
+         where google_email = ${googleEmail} and status = 'active' and id <> ${connectorId}
+      `;
+      if (taken.length) return { ok: false as const, error: "Another connector already uses that Google account." };
+    }
+    await sql`update connectors set google_email = ${googleEmail} where id = ${connectorId} and user_id = ${userId}`;
+    await ownerAudit(sql, userId, connectorId, "grant_change", { google_email_set: googleEmail !== null });
+    return { ok: true as const, googleEmail };
+  });
+}
+
 export async function listConnectors(sql: Sql, userId: string): Promise<ConnectorSummary[]> {
   const connectors = await sql<{
     id: string;
+    kind: string;
     display_name: string;
     token_prefix: string | null;
+    google_email: string | null;
     status: "active" | "revoked";
     policy_version: number;
     created_at: string;
     last_used_at: string | null;
     revoked_at: string | null;
   }>`
-    select id, display_name, token_prefix, status, policy_version, created_at, last_used_at, revoked_at
+    select id, kind, display_name, token_prefix, google_email, status, policy_version, created_at, last_used_at, revoked_at
     from connectors where user_id = ${userId}
     order by status asc, created_at desc
   `;
@@ -212,8 +256,10 @@ export async function listConnectors(sql: Sql, userId: string): Promise<Connecto
   `;
   return connectors.map((c) => ({
     id: c.id,
+    kind: c.kind,
     displayName: c.display_name,
     tokenPrefix: c.token_prefix,
+    googleEmail: c.google_email,
     status: c.status,
     policyVersion: Number(c.policy_version),
     createdAt: iso(c.created_at)!,

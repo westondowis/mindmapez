@@ -10,6 +10,7 @@
  */
 import type { Sql } from "./sql-template.ts";
 import { datasetRowMatches } from "./digestion/store.ts";
+import { inScopeMemoryIdsSql, searchableMemoryIds } from "./connectors/rest-scope.ts";
 
 export const TIER_SCORES = {
   tagExact: 100,
@@ -52,8 +53,16 @@ function tierOf(score: number): 1 | 2 | 3 | 4 {
 }
 
 /** One term → best score per memory across all tiers, as a single statement. */
-export async function termHits(sql: Sql, userId: string, term: string, deep: boolean): Promise<TierHit[]> {
+export async function termHits(
+  sql: Sql,
+  userId: string,
+  term: string,
+  deep: boolean,
+  connectorId: string | null = null,
+): Promise<TierHit[]> {
   const exact = term;
+  // An agent's search keeps only memories its connector grant may search (parameter $7 is the connector).
+  const gate = connectorId ? `where h.id in (${inScopeMemoryIdsSql("search", "$1", "$7")})` : "";
   const prefix = `${escapeLike(term)}%`;
   const contains = `%${escapeLike(term)}%`;
   const rows = await sql.query<{ id: string; score: number; via: string }>(
@@ -118,8 +127,9 @@ export async function termHits(sql: Sql, userId: string, term: string, deep: boo
       )
       select h.id, max(h.score)::int as score, (array_agg(h.via order by h.score desc))[1] as via
         from hits h join memories m on m.id = h.id and m.user_id = $1
+        ${gate}
        group by h.id`,
-    [userId, exact, prefix, contains, `% ${escapeLike(term)}%`, deep],
+    [userId, exact, prefix, contains, `% ${escapeLike(term)}%`, deep, ...(connectorId ? [connectorId] : [])],
   );
   return rows.map((r) => ({ memoryId: r.id, score: Number(r.score), tier: tierOf(Number(r.score)), via: r.via }));
 }
@@ -148,17 +158,22 @@ export async function tieredSearch(
   sql: Sql,
   userId: string,
   query: string,
-  opts: { deep?: boolean; limit?: number } = {},
+  opts: { deep?: boolean; limit?: number; connectorId?: string | null } = {},
 ): Promise<TieredResult[]> {
   const limit = Math.min(Math.max(opts.limit ?? 40, 1), 200);
   const terms = searchTerms(query);
   if (!terms.length) return [];
+  const connectorId = opts.connectorId ?? null;
   const perTerm: TierHit[][] = [];
   for (const t of terms) {
-    const hits = await termHits(sql, userId, t, !!opts.deep);
+    const hits = await termHits(sql, userId, t, !!opts.deep, connectorId);
     if (opts.deep) {
       const seen = new Set(hits.map((h) => h.memoryId));
-      for (const r of await datasetRowMatches(sql, userId, t, 40)) {
+      const rowMatches = await datasetRowMatches(sql, userId, t, 40);
+      // Dataset rows are gated the same way as memories when an agent searches.
+      const allowed = connectorId ? await searchableMemoryIds(sql, userId, connectorId, rowMatches.map((r) => r.memoryId)) : null;
+      for (const r of rowMatches) {
+        if (allowed && !allowed.has(r.memoryId)) continue;
         if (!seen.has(r.memoryId)) hits.push({ memoryId: r.memoryId, score: TIER_SCORES.datasetRow, tier: 4, via: `${r.matches} rows` });
       }
     }

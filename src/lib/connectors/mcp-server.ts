@@ -1,7 +1,8 @@
 /**
  * Scoped MCP endpoint (Streamable HTTP, stateless, POST only).
  *
- * - Bearer `mm_` connector tokens only; cookies are ignored, so a same-site page
+ * - Bearer `mm_` connector tokens, or a Google OAuth access token from Gemini Enterprise
+ *   (verified in ./google-token.ts). Cookies are ignored, so a same-site page
  *   riding the owner's session can't reach the brain through here.
  * - Origin is validated: browser requests must come from this host or from
  *   MCP_ALLOWED_ORIGINS; server-to-server clients send no Origin.
@@ -13,6 +14,7 @@ import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
 import {
   authenticateConnector,
+  authenticateGoogleConnector,
   effectivePermissions,
   ingestMemory,
   listAuthorizedTree,
@@ -23,6 +25,8 @@ import {
 } from "./service.ts";
 import { BROWSER_ACTIONS, getActionStatus, listExecutableTargets, proposeAction } from "./outbound.ts";
 import type { ConnectorPrincipal, Permission } from "./types.ts";
+import { GOOGLE_ACCESS_TOKEN_PREFIX, verifyGoogleAccessToken, type GoogleIdentity } from "./google-token.ts";
+import { parseBearerToken } from "./tokens.ts";
 
 export const MCP_SERVER_NAME = "mindmeld-brain";
 export const MCP_SERVER_VERSION = "5.29.0";
@@ -166,7 +170,7 @@ export function buildConnectorServer(deps: ConnectorDeps, who: ConnectorPrincipa
       {
         title: "List apps and sites this connection may act on",
         description:
-          "Apps (Composio toolkit slugs, e.g. gmail) and website domains the owner allowed for actions. Every action waits for the owner's approval.",
+          "Apps (slugs, e.g. gmail) and website domains the owner allowed for actions. Every action waits for the owner's approval.",
         inputSchema: z.object({}).strict(),
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
       },
@@ -177,8 +181,9 @@ export function buildConnectorServer(deps: ConnectorDeps, who: ConnectorPrincipa
       {
         title: "Propose an app or browser action",
         description:
-          "Queue an action for the owner to approve. kind=app runs a Composio tool (e.g. app gmail, action GMAIL_SEND_EMAIL) " +
-          "once approved; kind=browser asks the owner's MindMeld Bridge extension to act on an allowed https site. " +
+          "Queue an action for the owner to approve. kind=app names an app tool (e.g. app gmail, action GMAIL_SEND_EMAIL); " +
+          "no app integration is set up on this server yet, so an approved app action fails without running. " +
+          "kind=browser asks the owner's MindMeld Bridge extension to act on an allowed https site. " +
           "context_memory_ids must be memories inside this connection's scope. Nothing runs before approval.",
         inputSchema: z
           .object({
@@ -267,7 +272,36 @@ function originAllowed(request: Request, extra: string[]) {
   return origin === self || extra.includes(origin);
 }
 
-export type McpEndpointOptions = { allowedOrigins?: string[] };
+export type McpEndpointOptions = {
+  allowedOrigins?: string[];
+  /** OAuth client IDs whose Google access tokens may call this endpoint (MCP_GOOGLE_CLIENT_IDS). */
+  googleClientIds?: string[];
+};
+
+/**
+ * `mm_` connector tokens go through the connectors table, as before. A Google OAuth access
+ * token (Gemini Enterprise) is verified with Google, then mapped by resolveGoogleConnector.
+ * Anything else is refused.
+ */
+async function authenticateRequest(
+  deps: ConnectorDeps,
+  authorization: string | null,
+  googleClientIds: readonly string[],
+): Promise<ConnectorPrincipal | null> {
+  if (parseBearerToken(authorization)) return authenticateConnector(deps.sql, authorization);
+  const bearer = /^Bearer\s+(\S+)\s*$/i.exec(authorization ?? "")?.[1];
+  if (!bearer?.startsWith(GOOGLE_ACCESS_TOKEN_PREFIX)) return null;
+  const identity = await verifyGoogleAccessToken(bearer, { clientIds: googleClientIds });
+  return identity ? resolveGoogleConnector(deps, identity) : null;
+}
+
+/**
+ * Maps a verified Google identity to the connector its owner bound to that address
+ * (connectors.google_email, set on /connectors). No binding means no access.
+ */
+async function resolveGoogleConnector(deps: ConnectorDeps, identity: GoogleIdentity): Promise<ConnectorPrincipal | null> {
+  return authenticateGoogleConnector(deps.sql, identity.email);
+}
 
 /**
  * The whole /mcp endpoint as a fetch handler: method + Origin checks, bearer
@@ -284,6 +318,7 @@ export function createConnectorMcpEndpoint(deps: ConnectorDeps, options: McpEndp
     { legacy: "stateless" },
   );
   const allowed = options.allowedOrigins ?? [];
+  const googleClientIds = options.googleClientIds ?? [];
 
   return async function handleMcpRequest(request: Request): Promise<Response> {
     if (request.method !== "POST") {
@@ -292,7 +327,9 @@ export function createConnectorMcpEndpoint(deps: ConnectorDeps, options: McpEndp
     if (!originAllowed(request, allowed)) {
       return jsonResponse(403, { error: "origin_not_allowed" });
     }
-    const who = await authenticateConnector(deps.sql, request.headers.get("authorization"));
+    // Cloud Run IAM can own Authorization; the app token then arrives in X-Serverless-Authorization.
+    const authorization = request.headers.get("authorization") ?? request.headers.get("x-serverless-authorization");
+    const who = await authenticateRequest(deps, authorization, googleClientIds);
     if (!who) {
       return jsonResponse(
         401,

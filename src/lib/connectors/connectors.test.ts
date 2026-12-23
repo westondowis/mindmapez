@@ -495,7 +495,9 @@ describe("migration 0010 on existing data", () => {
       );
       assert.deepEqual(again, paths);
 
-      // The rollback script removes everything 0010 added.
+      // The rollback scripts remove everything 0010 added. 0027's foreign key into
+      // connectors has to go first, or dropping connectors fails.
+      await db.pg.exec(migrationText("rollback/0027_api_key_connector.down.sql"));
       await db.pg.exec(migrationText("rollback/0024_tag_merge_dismissals.down.sql"));
       await db.pg.exec(migrationText("rollback/0023_model_hub.down.sql"));
       await db.pg.exec(migrationText("rollback/0013_tags.down.sql"));

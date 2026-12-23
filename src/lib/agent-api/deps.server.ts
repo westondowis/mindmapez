@@ -5,7 +5,7 @@
 import { auth, authConfigured } from "@/lib/auth/server";
 import { gateIdentityEnabled } from "@/lib/auth/gate-identity.server";
 import { DEV_USER_ID } from "@/lib/auth/verify.server";
-import { getSql } from "@/lib/db";
+import { getSql, withTransaction } from "@/lib/db";
 import { createMemoryForUser } from "@/lib/server/memories";
 import { extractPublicLink } from "@/lib/server/extract-web";
 import type { SessionResolver } from "./auth";
@@ -33,6 +33,7 @@ export async function settingsDeps(): Promise<SettingsDeps> {
 export async function v1Deps(): Promise<V1Deps> {
   return {
     sql: await getSql(),
+    transaction: withTransaction,
     getSessionUserId: sessionUserIdFromRequest,
     createMemory: (sql, userId, input) => createMemoryForUser(sql, userId, input),
     extractLink: async (url) => {

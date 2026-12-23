@@ -3,26 +3,20 @@ import { authMiddleware } from "@/lib/auth/middleware";
 import { organizeLocal, parseOrganizeJson } from "@/lib/organize";
 import { MAX_AUTO_TAGS, sanitizeGeneratedTags } from "@/lib/tag-intel";
 import type { OrganizeResult } from "@/lib/types";
+import { resolveLlmConfig, type LlmConfig } from "@/lib/llm/config";
+import { buildRouter } from "@/lib/llm/router";
+import type { LlmMessage } from "@/lib/llm/types";
 
-export type LlmConfig = { apiKey: string; baseUrl: string; model: string };
+export type { LlmConfig } from "@/lib/llm/config";
+export type { LlmContentPart, LlmMessage } from "@/lib/llm/types";
 
 /**
- * Provider-agnostic chat config (any OpenAI-compatible endpoint).
- * LLM_API_KEY selects a provider (default OpenAI); otherwise XAI_API_KEY keeps the xAI default.
- * LLM_BASE_URL and LLM_MODEL override either. Returns null when no key is configured.
+ * Chat provider from env (see resolveLlmConfig in @/lib/llm/config): Gemini for a gemini-*
+ * model with a Gemini credential, otherwise any OpenAI-compatible endpoint. Null when none is configured.
  */
 export function llmConfig(env: Record<string, string | undefined> = process.env): LlmConfig | null {
-  const llmKey = env.LLM_API_KEY?.trim();
-  const apiKey = llmKey || env.XAI_API_KEY?.trim();
-  if (!apiKey) return null;
-  const baseUrl = (env.LLM_BASE_URL?.trim() || (llmKey ? "https://api.openai.com/v1" : "https://api.x.ai/v1")).replace(/\/+$/, "");
-  const model = env.LLM_MODEL?.trim() || (llmKey ? "gpt-4o-mini" : "grok-4.5");
-  return { apiKey, baseUrl, model };
+  return resolveLlmConfig(env);
 }
-
-/** OpenAI-compatible content parts; images go in as data URLs (vision models only). */
-export type LlmContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string; detail?: "auto" | "low" | "high" } };
-export type LlmMessage = { role: "system" | "user" | "assistant"; content: string | LlmContentPart[] };
 
 export async function llmChat(
   messages: LlmMessage[],
@@ -31,27 +25,7 @@ export async function llmChat(
   const cfg = llmConfig();
   if (!cfg) return { ok: false, error: "AI is not available in this environment" };
   try {
-    const res = await fetch(`${cfg.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${cfg.apiKey}`,
-      },
-      body: JSON.stringify({
-        model: cfg.model,
-        messages,
-        max_tokens: opts.maxTokens ?? 700,
-        temperature: opts.temperature ?? 0.4,
-      }),
-      signal: AbortSignal.timeout(opts.timeoutMs ?? 25_000),
-    });
-    if (!res.ok) {
-      return { ok: false, error: `LLM API error ${res.status}` };
-    }
-    const body = (await res.json()) as {
-      choices?: { message?: { content?: string } }[];
-    };
-    return { ok: true, text: body.choices?.[0]?.message?.content ?? "" };
+    return await buildRouter(cfg).route(cfg.model).generateText(messages, opts);
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : "AI request failed" };
   }
