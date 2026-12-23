@@ -439,13 +439,11 @@ async function ingestAsAgent(request: Request, who: ConnectorPrincipal, deps: V1
       targetBranchId: target.conceptId,
       detail: { memoryId: result.memory.id },
     });
-    const memory = {
-      id: result.memory.id,
-      title: input.title ?? "",
-      memoryType: input.memoryType,
-      sourceUrl: input.sourceUrl ?? null,
-      branchIds: target.conceptId ? [target.conceptId] : [],
-    };
+    // Return the full Memory shape the spec promises. Only the branch this write filed it under is named,
+    // so the response never lists a branch outside the grant.
+    const saved = (await memoriesByIds(sql, who.userId, [result.memory.id])).get(result.memory.id);
+    if (!saved) throw new HttpError(500, "server_error", "Could not read back the saved memory.");
+    const memory: ApiMemory = { ...saved, branchIds: target.conceptId ? [target.conceptId] : [] };
     return json({ memory }, 201, { location: `/memory/${encodeURIComponent(memory.id)}` });
   }
 

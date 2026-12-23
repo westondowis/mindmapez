@@ -271,8 +271,10 @@ describe("/api/settings/api-keys", () => {
       headers: { "sec-fetch-site": "same-site" },
     });
     assert.equal(crossSite.status, 403);
+    // A session with no user row owns no connector, so the ownership check refuses the bind before any key is written.
     const noUserRow = await settings("POST", "/api/settings/api-keys", { session: "dev-user", body: { name: "dev", connectorId: bobConnector } });
-    assert.equal(noUserRow.status, 403);
+    assert.equal(noUserRow.status, 422);
+    assert.equal(noUserRow.body.error.code, "invalid_request");
   });
   test("a key can only be bound to the caller's own active agent", async () => {
     const aliceAgent = await agentConnector(ALICE, "Alice agent", [wholeBrain({ read: true, search: true })]);
