@@ -23,7 +23,8 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v6.11.9: CI fixes: drive backup toast is null-safe (datasetsNotReady is optional).
 // v6.11.10: CI build fix: Gemini SDK module name held in a variable until @google/genai is installed (see llm/gemini.ts).
 // v6.11.11: /mcp resolves a Google OAuth token to the connector whose owner bound that account on /connectors (connectors.google_email, migration 0026); unbound accounts are refused.
-export const BRAIN_BUILD = "v6.11.11";
+// v6.11.12: version bump for a fresh deploy of the v6.11.11 Google account binding (no functional change).
+export const BRAIN_BUILD = "v6.11.12";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;
