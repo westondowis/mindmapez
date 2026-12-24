@@ -4,109 +4,113 @@ import { getSql } from "@/lib/db";
 import {
   STYLE_EVERY_N_TURNS,
   buildMirroringBlock,
-  formatSamples,
+  buildStyleProfile,
   isLevel,
-  mergePhrases,
-  parseDistillation,
+  parseStoredProfile,
+  selectStyleSamples,
   type MirroringLevel,
-  type SignaturePhrase,
-  type StyleExcerpt,
   type StyleSample,
 } from "@/lib/personality";
-import { llmChat } from "./ai";
 import { ensureUserSettings } from "./seed";
 
 type Row = {
-  voice_style_profile: string | null;
-  signature_phrases_json: SignaturePhrase[] | string | null;
-  style_excerpts_json: StyleExcerpt[] | string | null;
-  style_removed_json: string[] | string | null;
+  style_profile_json: unknown;
   mirroring_intensity: string | null;
+  style_include_imports: boolean | null;
 };
 
-const arr = <T,>(v: unknown): T[] => {
-  if (Array.isArray(v)) return v as T[];
-  if (typeof v === "string") {
-    try {
-      const p = JSON.parse(v);
-      return Array.isArray(p) ? (p as T[]) : [];
-    } catch {
-      return [];
-    }
+/** jsonb may arrive parsed or as text, depending on the driver. */
+function asJson(v: unknown): unknown {
+  if (typeof v !== "string") return v;
+  try {
+    return JSON.parse(v);
+  } catch {
+    return null;
   }
-  return [];
-};
+}
 
 async function loadRow(userId: string): Promise<Row | null> {
   const sql = await getSql();
   const rows = await sql<Row>`
-    select voice_style_profile, signature_phrases_json, style_excerpts_json, style_removed_json, mirroring_intensity
+    select style_profile_json, mirroring_intensity, style_include_imports
     from user_settings where user_id = ${userId}
   `;
   return rows[0] ?? null;
 }
 
-/** The prompt block for askAssistant (voice and text). Empty string when off or nothing learned. Never throws. */
+/**
+ * The prompt block for askAssistant (voice and text). Empty string when off or nothing learned. Never throws.
+ */
 export async function personalityPromptBlock(userId: string): Promise<{ block: string; level: MirroringLevel }> {
   try {
     const r = await loadRow(userId);
-    const level: MirroringLevel = isLevel(r?.mirroring_intensity) ? r.mirroring_intensity : "natural";
+    const level: MirroringLevel = r && isLevel(r.mirroring_intensity) ? r.mirroring_intensity : "natural";
     if (!r) return { block: "", level };
-    return {
-      level,
-      block: buildMirroringBlock({ level, profile: r.voice_style_profile, phrases: arr<SignaturePhrase>(r.signature_phrases_json), excerpts: arr<StyleExcerpt>(r.style_excerpts_json) }),
-    };
+    const profile = parseStoredProfile(asJson(r.style_profile_json));
+    return { level, block: buildMirroringBlock({ level, profile }) };
   } catch {
     return { block: "", level: "natural" };
   }
 }
 
 /**
- * Re-learn how the user talks. Voice recordings and the user's own assistant messages count 3x, typed notes 1x;
- * imported files (csv, pdf, docx, html, email, webpage) are never read. Best effort, never throws.
+ * The user's own words, newest first. Memories that came from imported material are flagged. The SQL leaves them
+ * out unless the user opted in; selectStyleSamples checks again before anything is analysed.
+ */
+async function gatherSamples(userId: string, includeImports: boolean): Promise<StyleSample[]> {
+  const sql = await getSql();
+  const said = await sql<{ content: string }>`
+    select content from assistant_messages where user_id = ${userId} and role = 'user' order by created_at desc limit 25
+  `;
+  const voice = await sql<{ body: string; imported: boolean }>`
+    select body, exists (
+      select 1 from pending_reviews r where r.user_id = memories.user_id and r.status = 'approved'
+        and r.source_kind <> 'voice' and r.raw = memories.transcript
+    ) as imported
+    from memories
+    where user_id = ${userId} and memory_type = 'voice'
+      and (${includeImports}::boolean or not exists (
+        select 1 from pending_reviews r where r.user_id = memories.user_id and r.status = 'approved'
+          and r.source_kind <> 'voice' and r.raw = memories.transcript
+      ))
+    order by created_at desc limit 12
+  `;
+  const notes = await sql<{ body: string; imported: boolean }>`
+    select body, exists (
+      select 1 from pending_reviews r where r.user_id = memories.user_id and r.status = 'approved'
+        and r.source_kind <> 'voice' and r.raw = memories.transcript
+    ) as imported
+    from memories
+    where user_id = ${userId} and memory_type = 'text'
+      and (${includeImports}::boolean or not exists (
+        select 1 from pending_reviews r where r.user_id = memories.user_id and r.status = 'approved'
+          and r.source_kind <> 'voice' and r.raw = memories.transcript
+      ))
+    order by created_at desc limit 8
+  `;
+  return [
+    ...said.map((r) => ({ text: r.content, source: "chat" as const })),
+    ...voice.map((r) => ({ text: r.body, source: r.imported ? ("import" as const) : ("voice" as const) })),
+    ...notes.map((r) => ({ text: r.body, source: r.imported ? ("import" as const) : ("note" as const) })),
+  ];
+}
+
+/**
+ * Re-learn how the user builds sentences. Deterministic: no model call, no phrase chips. Imported material is read
+ * only when the user opted in. Best effort, never throws. True when a profile was saved.
  */
 export async function distillUserPersonality(userId: string): Promise<boolean> {
   try {
     const sql = await getSql();
-    const said = await sql<{ content: string }>`
-      select content from assistant_messages where user_id = ${userId} and role = 'user' order by created_at desc limit 25
-    `;
-    const voice = await sql<{ body: string }>`
-      select body from memories where user_id = ${userId} and memory_type = 'voice'
-        and not exists (select 1 from pending_reviews r where r.user_id = memories.user_id and r.status = 'approved' and r.source_kind <> 'voice' and r.raw = memories.transcript) order by created_at desc limit 12
-    `;
-    const notes = await sql<{ body: string }>`
-      select body from memories where user_id = ${userId} and memory_type = 'text'
-        and not exists (select 1 from pending_reviews r where r.user_id = memories.user_id and r.status = 'approved' and r.source_kind <> 'voice' and r.raw = memories.transcript) order by created_at desc limit 8
-    `;
-    const samples: StyleSample[] = [
-      ...voice.map((r) => ({ text: r.body, source: "voice" as const })),
-      ...said.map((r) => ({ text: r.content, source: "chat" as const })),
-      ...notes.map((r) => ({ text: r.body, source: "note" as const })),
-    ];
-    const formatted = formatSamples(samples);
-    if (samples.length < 3 || !formatted) return false;
-    const prev = await loadRow(userId);
-    const ai = await llmChat(
-      [
-        {
-          role: "system",
-          content:
-            'Analyze how this person talks. Samples are tagged with a weight (x3 = their own speech or chat, weigh heavily; x1 = typed notes). Reply with ONLY JSON: {"profile": "about 80 words, instructions for an assistant that should mirror them: pacing (punchy vs analytical), formality, humor, emotional directness, how they frame decisions", "signaturePhrases": [{"phrase": "...", "context": "when they say it", "weight": 1-5}], "verbatimExcerpts": [{"text": "1-2 sentences, exact words", "sourceType": "voice|chat|note"}]}. At most 10 phrases, only ones that recur across several samples. 5 to 6 excerpts that best capture their authentic rhythm. Remove phone numbers, emails and other personal identifiers from excerpts.',
-        },
-        { role: "user", content: `${prev?.voice_style_profile ? `Current profile: ${prev.voice_style_profile}\n\n` : ""}Samples:\n${formatted}` },
-      ],
-      { maxTokens: 900, temperature: 0.3, timeoutMs: 30000 },
-    );
-    if (!ai.ok) return false;
-    const d = parseDistillation(ai.text);
-    if (!d) return false;
-    const removed = arr<string>(prev?.style_removed_json);
-    const phrases = mergePhrases(arr<SignaturePhrase>(prev?.signature_phrases_json), d.phrases, removed);
+    const settings = await loadRow(userId);
+    const includeImports = settings?.style_include_imports === true;
+    const usable = selectStyleSamples(await gatherSamples(userId, includeImports), includeImports);
+    const profile = buildStyleProfile(usable);
+    if (!profile) return false;
     await sql`
-      update user_settings set voice_style_profile = ${d.profile},
-        signature_phrases_json = ${JSON.stringify(phrases)}::jsonb,
-        style_excerpts_json = ${JSON.stringify(d.excerpts)}::jsonb
+      update user_settings set voice_style_profile = ${profile.summary},
+        style_profile_json = ${JSON.stringify(profile)}::jsonb,
+        signature_phrases_json = '[]'::jsonb, style_excerpts_json = '[]'::jsonb
       where user_id = ${userId}
     `;
     return true;
@@ -134,10 +138,9 @@ export const getPersonality = createServerFn({ method: "GET" })
   .handler(async ({ context }) => {
     const r = await loadRow(context.userId);
     return {
-      level: (isLevel(r?.mirroring_intensity) ? r.mirroring_intensity : "natural") as MirroringLevel,
-      profile: r?.voice_style_profile ?? null,
-      phrases: arr<SignaturePhrase>(r?.signature_phrases_json),
-      excerpts: arr<StyleExcerpt>(r?.style_excerpts_json),
+      level: (r && isLevel(r.mirroring_intensity) ? r.mirroring_intensity : "natural") as MirroringLevel,
+      includeImports: r?.style_include_imports === true,
+      profile: parseStoredProfile(asJson(r?.style_profile_json)),
     };
   });
 
@@ -152,18 +155,16 @@ export const setMirroringIntensity = createServerFn({ method: "POST" })
     return { ok: true as const };
   });
 
-export const removeSignaturePhrase = createServerFn({ method: "POST" })
-  .validator((d: { phrase: string }) => d)
+/** Opt in or out of learning from imported reference files. Re-learns straight away so the profile matches. */
+export const setStyleIncludeImports = createServerFn({ method: "POST" })
+  .validator((d: { include: boolean }) => d)
   .middleware([authMiddleware])
   .handler(async ({ context, data }) => {
-    const phrase = String(data.phrase ?? "").trim().toLowerCase();
-    if (!phrase) return { ok: false as const };
-    const r = await loadRow(context.userId);
-    const phrases = arr<SignaturePhrase>(r?.signature_phrases_json).filter((p) => p.phrase.toLowerCase() !== phrase);
-    const removed = [...new Set([...arr<string>(r?.style_removed_json), phrase])].slice(-50);
     const sql = await getSql();
-    await sql`update user_settings set signature_phrases_json = ${JSON.stringify(phrases)}::jsonb, style_removed_json = ${JSON.stringify(removed)}::jsonb where user_id = ${context.userId}`;
-    return { ok: true as const };
+    await ensureUserSettings(sql, context.userId);
+    await sql`update user_settings set style_include_imports = ${data.include === true} where user_id = ${context.userId}`;
+    const refreshed = await distillUserPersonality(context.userId);
+    return { ok: true as const, refreshed };
   });
 
 export const refreshPersonality = createServerFn({ method: "POST" })
@@ -175,8 +176,9 @@ export const resetPersonality = createServerFn({ method: "POST" })
   .handler(async ({ context }) => {
     const sql = await getSql();
     await sql`
-      update user_settings set voice_style_profile = null, signature_phrases_json = '[]'::jsonb,
-        style_excerpts_json = '[]'::jsonb, style_removed_json = '[]'::jsonb, style_turn_count = 0
+      update user_settings set voice_style_profile = null, style_profile_json = '{}'::jsonb,
+        signature_phrases_json = '[]'::jsonb, style_excerpts_json = '[]'::jsonb,
+        style_removed_json = '[]'::jsonb, style_turn_count = 0
       where user_id = ${context.userId}
     `;
     return { ok: true as const };

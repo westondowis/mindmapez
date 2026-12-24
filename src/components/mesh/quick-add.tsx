@@ -2,6 +2,7 @@ import {
   FileText,
   ImageIcon,
   Link2,
+  ClipboardPaste,
   Mic,
   MoreHorizontal,
   Plus,
@@ -12,10 +13,11 @@ import {
 import * as Popover from "@radix-ui/react-popover";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { AddMemoryTool } from "@/components/add-memory-tool";
 import { CapturePanel } from "@/components/capture-panel";
 import { cn } from "@/lib/utils";
 
-type Mode = "voice" | "text" | "photo" | "video" | "document" | "thought" | "link";
+type Mode = "voice" | "text" | "photo" | "video" | "document" | "thought" | "link" | "external";
 
 const ITEMS: { id: string; label: string; hint: string; mode: Mode; icon: typeof Mic }[] = [
   { id: "record", label: "Record", hint: "Talk it out", mode: "voice", icon: Mic },
@@ -30,6 +32,7 @@ const ITEMS: { id: string; label: string; hint: string; mode: Mode; icon: typeof
   { id: "photo", label: "Photo", hint: "Camera or library", mode: "photo", icon: ImageIcon },
   { id: "video", label: "Video", hint: "Camera or library", mode: "video", icon: Video },
   { id: "link", label: "Link", hint: "Paste a web address", mode: "link", icon: Link2 },
+  { id: "ai", label: "From another AI", hint: "Paste a chat's output", mode: "external", icon: ClipboardPaste },
   {
     id: "other",
     label: "Other",
@@ -142,12 +145,16 @@ export function QuickAdd({ conceptId, label }: { conceptId: string | null; label
                   </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 pb-8">
-                  <CapturePanel
-                    key={sheet.n}
-                    defaultMode={sheet.mode}
-                    target={{ conceptId, label }}
-                    onCreated={() => setSheet(null)}
-                  />
+                  {sheet.mode === "external" ? (
+                    <AddMemoryTool embedded />
+                  ) : (
+                    <CapturePanel
+                      key={sheet.n}
+                      defaultMode={sheet.mode}
+                      target={{ conceptId, label }}
+                      onCreated={() => setSheet(null)}
+                    />
+                  )}
                 </div>
               </section>
             </div>,

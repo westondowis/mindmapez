@@ -37,7 +37,7 @@ async function copyText(text: string): Promise<boolean> {
 }
 
 /** Add Memory: copy an extractor prompt for any AI, paste its output, smart-sort it into the Review queue. */
-export function AddMemoryTool() {
+export function AddMemoryTool({ embedded = false }: { embedded?: boolean } = {}) {
   const qc = useQueryClient();
   const graph = useQuery({ queryKey: ["graph"], queryFn: () => getGraph(), staleTime: 60_000 });
   const sectors = graph.data?.sectors?.length ? graph.data.sectors : defaultSectors();
@@ -85,8 +85,8 @@ export function AddMemoryTool() {
   }
 
   return (
-    <section className="rounded-xl border border-primary/40 bg-card p-5" data-testid="add-memory-tool">
-      <h2 className="font-display text-xl">Add Memory</h2>
+    <section className={embedded ? "" : "rounded-xl border border-primary/40 bg-card p-5"} data-testid="add-memory-tool">
+      {embedded ? null : <h2 className="font-display text-xl">Add Memory</h2>}
       <p className="mt-1 text-sm text-muted-foreground">Copy this prompt, paste it at the end of any ChatGPT, Claude, Gemini, or Grok chat, and paste the output below.</p>
 
       <p className="mt-4 text-[11px] font-medium uppercase tracking-[0.16em] text-primary">Step 1 · Copy the prompt</p>
