@@ -32,7 +32,8 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v6.13.4: voice uses the server recorder first on iPhone, iPad and Tesla; browser speech that Chromium refuses (network or service-not-allowed) fails over to the recorder and sticks; empty captures show a visible notice; the recorder waits for TTS to finish and the audio session to settle before it listens.
 // v6.13.5: voice mirroring learns structure, not phrases (sentence length, openings, framing, tone, never-used stock phrases, up to three complete quotes); imported files stay out unless opted in; Settings regrouped into Account, Brain, Sync and backups, Plan and a confirmed danger zone.
 // v6.13.6: voice drift is tracked since the last LLM sync (characters and items from approved memories, typed or spoken notes and chat turns; imports only when opted in). A warning shows in Settings once it crosses a threshold. Refine with LLM runs only on tap, through a connected helper key, and falls back to the rules when the answer fails a strict check. Revert to rules restores the stored baseline.
-export const BRAIN_BUILD = "v6.13.6";
+// v6.13.7: drift counters are written through one shared ingest function (src/lib/personality-ingest.ts) with a database test that covers the defaults, opted-in imports and skipped imports.
+export const BRAIN_BUILD = "v6.13.7";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;
