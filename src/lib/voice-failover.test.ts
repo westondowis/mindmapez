@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import {
   EMPTY_CAPTURE_NOTICE,
+  NO_STT_KEY_NOTICE,
   RECORDER_SWITCH_NOTICE,
   VoiceSession,
   type Phase,
@@ -108,13 +109,25 @@ describe("browser speech failover to the server recorder", () => {
     assert.ok(!h.replies.some((t) => t.includes("Speech recognition is unavailable")));
   });
 
-  it("shows the dead-end message only when the recorder cannot run", () => {
+  it("with no speech key, shows the keyboard notice once and does not retry on its own", () => {
     const h = harness({ failover: false });
     h.session.start();
     h.last().onError("network");
     assert.equal(h.failovers.length, 1, "the session asked");
-    assert.equal(h.recs.length, 1, "nothing else opens");
-    assert.ok(h.replies.includes(DEAD_END));
+    assert.equal(h.recs.length, 1, "no recorder opens");
+    assert.ok(h.replies.includes(NO_STT_KEY_NOTICE));
+    assert.ok(!h.replies.includes(DEAD_END), "no tap-to-retry message for a service that cannot be reached");
+    assert.equal(h.session.phase, "error");
+    mock.timers.tick(10_000);
+    assert.equal(h.recs.length, 1, "nothing reopens after the notice");
+  });
+
+  it("with no speech key, service-not-allowed gets the same notice", () => {
+    const h = harness({ failover: false });
+    h.session.start();
+    h.last().onError("service-not-allowed");
+    assert.equal(h.recs.length, 1);
+    assert.ok(h.replies.includes(NO_STT_KEY_NOTICE));
     assert.equal(h.session.phase, "error");
   });
 

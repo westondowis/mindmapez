@@ -13,6 +13,13 @@ export const EMPTY_CAPTURE_NOTICE = "Didn't catch that — tap to try again.";
 /** Shown when the browser's speech service is unreachable and capture moves to the server recorder without a tap. */
 export const RECORDER_SWITCH_NOTICE = "Switched to Recorder — tap once to talk.";
 
+/**
+ * Shown when the browser's speech service is unreachable and no server speech key is set, so there is no recorder
+ * to fall back to. It is said once, with the keyboard as the manual fallback. It never schedules another attempt.
+ */
+export const NO_STT_KEY_NOTICE =
+  "This browser's speech service can't be reached, and no speech key is set on this server. Type with your keyboard's dictation instead.";
+
 export type RecognizerEvents = {
   onResult: (results: { text: string; final: boolean }[]) => void;
   onEnd: () => void;
@@ -382,13 +389,13 @@ export class VoiceSession {
         onError: (code) => {
           this.opts.onLog?.(`engine error ${code ?? "unknown"} current=${current()}`);
           if (!current()) return;
-          // The browser's speech service is unreachable here: remember it and capture on the server recorder.
-          if (
-            rec?.engine === "browser" &&
-            (code === "network" || code === "service-not-allowed") &&
-            this.opts.onBrowserSpeechFailed?.()
-          )
-            return this.failOverToRecorder();
+          // The browser's speech service is unreachable on this device. With a server recorder, capture moves to it
+          // without a tap. With no speech key, keep what was heard and say so once: a retry would reach the same service.
+          if (rec?.engine === "browser" && (code === "network" || code === "service-not-allowed")) {
+            if (this.opts.onBrowserSpeechFailed?.()) return this.failOverToRecorder();
+            if (this.text()) return this.commit();
+            return this.captureFailure(NO_STT_KEY_NOTICE);
+          }
           if (code === "not-allowed" || code === "service-not-allowed") {
             if (this.autoOpened && !rec?.waitsForReady) return this.toIdle();
             this.captureFailure(
@@ -494,7 +501,7 @@ export class VoiceSession {
       else if (this.sendOnEnd || this.heardSpeech) this.captureFailure(NO_SPEECH_MESSAGE);
       else if (this.opts.isContinuous() && this.rec?.waitsForReady && !this.sendOnEnd)
         this.captureFailure(
-          "This browser stopped dictation repeatedly. Check speech recognition access or enable server transcription.",
+          "This browser stopped dictation repeatedly. Check speech recognition access, or type with your keyboard's dictation.",
         );
       else this.idleWithNotice();
       return;
