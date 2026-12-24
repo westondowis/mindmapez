@@ -156,7 +156,7 @@ export const askAssistant = createServerFn({ method: "POST" })
       insert into assistant_messages (id, user_id, role, content)
       values (${id}, ${context.userId}, 'assistant', ${text})
     `;
-    void noteAssistantTurn(context.userId);
+    void noteAssistantTurn(context.userId, prompt);
     return { ok: true as const, id, content: text };
   });
 

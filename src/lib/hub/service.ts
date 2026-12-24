@@ -48,7 +48,7 @@ const newId = () => crypto.randomUUID();
 const iso = (v: unknown) => new Date(v as string | number | Date).toISOString();
 const WRITEBACKS: readonly string[] = ["auto", "summary", "review"];
 
-type AgentRow = {
+export type AgentRow = {
   id: string;
   user_id: string;
   connector_id: string;
@@ -81,7 +81,8 @@ function toSummary(r: AgentRow & { chat_count?: number }): AgentSummary {
   };
 }
 
-async function loadAgent(sql: Sql, userId: string, agentId: string): Promise<AgentRow | null> {
+/** Owner-scoped lookup of one connected model. Shared with voice refinement so both use the same key store. */
+export async function loadAgent(sql: Sql, userId: string, agentId: string): Promise<AgentRow | null> {
   const rows = await sql<AgentRow>`
     select a.*, c.policy_version, c.status as connector_status
       from model_agents a join connectors c on c.id = a.connector_id
@@ -90,7 +91,7 @@ async function loadAgent(sql: Sql, userId: string, agentId: string): Promise<Age
   return rows[0] ?? null;
 }
 
-function principalOf(a: AgentRow): ConnectorPrincipal {
+export function principalOf(a: AgentRow): ConnectorPrincipal {
   return { connectorId: a.connector_id, userId: a.user_id, displayName: a.display_name, policyVersion: Number(a.policy_version) };
 }
 
