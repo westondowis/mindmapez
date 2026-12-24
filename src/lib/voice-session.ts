@@ -29,6 +29,8 @@ export type RecognizerEvents = {
   onError: (code?: string) => void;
   /** Recorder-based capture (iPhone): true when speech starts, false when that chunk's speech is over. While true the pause timer is held. */
   onActivity?: (active: boolean) => void;
+  /** A line for Diagnostics: per-segment starts, sizes and transcript outcomes. Never secret. */
+  onLog?: (line: string) => void;
 };
 
 export type Recognizer = {
@@ -182,6 +184,8 @@ export class VoiceSession {
     this.pendingOpen = null;
     const rec = this.rec;
     this.rec = null;
+    // A torn-down recognizer is not recording, so the flag must not outlive it into the error or retry state.
+    this.recording = false;
     if (!rec) return;
     try {
       rec.abort();
@@ -340,6 +344,7 @@ export class VoiceSession {
       { continuous: !this.opts.iosSingle },
       {
         onReady: ready,
+        onLog: (line) => this.opts.onLog?.(line),
         isPlaying: () => this.phase === "speaking",
         continuous: this.opts.isContinuous,
         onResult: (results) => {
