@@ -36,11 +36,37 @@ import {
   speakNative,
   type VoiceChoice,
 } from "@/lib/voice-synth";
+import { describeError, describeSttFailure } from "@/lib/voice-stt";
 
 declare global {
   interface Window {
     SpeechRecognition?: new () => SpeechRecognitionLike;
     webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+  }
+}
+
+/**
+ * One recorded thought, sent to the server for transcription. Every outcome is written to Diagnostics with its
+ * non-secret reason, so a failure is never just "Could not transcribe". Returns the text, "" for silence, or
+ * null for a failed request.
+ */
+async function transcribeSegment(
+  dataUrl: string,
+  signal: AbortSignal,
+  log: (line: string) => void,
+): Promise<string | null> {
+  try {
+    const r = await transcribeSpeech({ data: { dataUrl }, signal });
+    if (r.ok) {
+      log(`stt ok chars=${r.text.length}`);
+      return r.text;
+    }
+    log(`stt failed ${describeSttFailure(r.failure)}`);
+    // Too short to hold speech: nothing to transcribe, which is not a provider failure.
+    return r.failure.code === "too_short" ? "" : null;
+  } catch (err) {
+    log(`stt threw ${describeError(err)}`);
+    return null;
   }
 }
 
@@ -284,9 +310,7 @@ export function VoicePanel({
             // on this device. The browser engine is the default elsewhere.
             recorderMode.current = currentDictationEngine(!!live.current.capabilities?.recorder) === "recorder";
             if (recorderMode.current) {
-              return recorderRecognizer(mic, ev, (dataUrl, signal) =>
-                transcribeSpeech({ data: { dataUrl }, signal }).then((r) => (r.ok ? r.text : null)),
-              );
+              return recorderRecognizer(mic, ev, (dataUrl, signal) => transcribeSegment(dataUrl, signal, logDiag));
             }
             // Stop assistant audio before the audio session changes, so the route is free for the capture.
             speakToken.current++;

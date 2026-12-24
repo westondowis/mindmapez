@@ -6,6 +6,22 @@ import type { OrganizeResult } from "@/lib/types";
 import { resolveLlmConfig, type LlmConfig } from "@/lib/llm/config";
 import { buildRouter } from "@/lib/llm/router";
 import type { LlmMessage } from "@/lib/llm/types";
+import {
+  chooseUpload,
+  describeError,
+  estimateBytes,
+  parseDataUrl,
+  pickTranscript,
+  redactSecrets,
+  routeFields,
+  sniffContainer,
+  sttRoute,
+  STT_MAX_BYTES,
+  STT_MAX_DATA_URL_CHARS,
+  STT_MIN_BYTES,
+  STT_TIMEOUT_MS,
+  type SttFailure,
+} from "@/lib/voice-stt";
 
 export type { LlmConfig } from "@/lib/llm/config";
 export type { LlmContentPart, LlmMessage } from "@/lib/llm/types";
@@ -172,48 +188,96 @@ export const synthesizeSpeech = createServerFn({ method: "POST" })
   }))
   .handler(async ({ data }): Promise<SpeechResult> => synthesizeSpeechText(data.text, data.choice));
 
+/** A transcription result, or the non-secret reason it failed (see SttFailure in @/lib/voice-stt). */
+export type SpeechToTextResult = { ok: true; text: string } | { ok: false; failure: SttFailure };
+
 /**
- * Speech to text through the configured LLM provider (OpenAI-compatible POST {LLM_BASE_URL}/audio/transcriptions,
- * key LLM_API_KEY, model LLM_STT_MODEL or whisper-1). XAI is not used. Never throws; null on any failure.
+ * Speech to text for the voice recorder. Routing comes from sttRoute: LLM_API_KEY (OpenAI-compatible, at
+ * LLM_BASE_URL) first, then XAI_API_KEY. The upload's container is taken from its bytes. Every failure says
+ * why: the code, provider, host, model, key variable, HTTP status, MIME, container and size, and a redacted
+ * provider message. Never throws. A request that succeeds with no words is { ok: true, text: "" }.
+ */
+export async function transcribeSpeechDetailed(
+  dataUrl: string,
+  env: Record<string, string | undefined> = process.env,
+): Promise<SpeechToTextResult> {
+  const route = sttRoute(env);
+  const base = routeFields(route);
+  if (route.provider === "none") return { ok: false, failure: { code: "no_key", ...base } };
+  if (dataUrl.length > STT_MAX_DATA_URL_CHARS) {
+    return { ok: false, failure: { code: "too_large", ...base, bytes: estimateBytes(dataUrl) } };
+  }
+  const parsed = parseDataUrl(dataUrl);
+  if (!parsed) return { ok: false, failure: { code: "bad_url", ...base } };
+  const bytes = Buffer.from(parsed.base64, "base64");
+  const seen = { mime: parsed.mime.slice(0, 40), bytes: bytes.length };
+  const upload = chooseUpload(parsed.mime, sniffContainer(bytes));
+  if (!upload) return { ok: false, failure: { code: "bad_mime", ...base, ...seen } };
+  const sized = { ...base, ...seen, container: upload.container };
+  if (bytes.length < STT_MIN_BYTES) return { ok: false, failure: { code: "too_short", ...sized } };
+  if (bytes.length > STT_MAX_BYTES) return { ok: false, failure: { code: "too_large", ...sized } };
+
+  const apiKey = (env[route.keySource] ?? "").trim();
+  const secrets = [apiKey];
+  const form = new FormData();
+  form.append("model", route.model);
+  // `language` is an OpenAI-style field. The xAI branch has only ever sent model and file, so it keeps that shape.
+  if (route.provider === "openai_compat") form.append("language", "en");
+  form.append("file", new Blob([bytes], { type: upload.mime }), upload.filename);
+
+  let res: Response;
+  try {
+    res = await fetch(`${route.baseUrl}/audio/transcriptions`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal: AbortSignal.timeout(STT_TIMEOUT_MS),
+    });
+  } catch (err) {
+    return { ok: false, failure: { code: "network", ...sized, detail: redactSecrets(describeError(err), secrets) } };
+  }
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    return {
+      ok: false,
+      failure: { code: "http", ...sized, status: res.status, detail: redactSecrets(body.slice(0, 400), secrets) },
+    };
+  }
+  let json: unknown;
+  try {
+    json = await res.json();
+  } catch {
+    return { ok: false, failure: { code: "bad_response", ...sized, status: res.status, detail: "body was not JSON" } };
+  }
+  const text = pickTranscript(json);
+  if (text === null) {
+    const shape = redactSecrets(JSON.stringify(json).slice(0, 400), secrets);
+    return { ok: false, failure: { code: "bad_response", ...sized, status: res.status, detail: `no transcript in ${shape}` } };
+  }
+  return { ok: true, text };
+}
+
+/**
+ * Text only, for the memory path (transcribeAudio). Only the OpenAI-compatible LLM_API_KEY route, never XAI.
+ * Returns null on any failure.
  */
 export async function transcribeSpeechText(
   dataUrl: string,
   env: Record<string, string | undefined> = process.env,
 ): Promise<string | null> {
-  const apiKey = env.LLM_API_KEY?.trim();
-  if (!apiKey) return null;
-  const comma = dataUrl.indexOf(",");
-  if (comma < 0) return null;
-  const mime = /data:([^;,]+)/.exec(dataUrl.slice(0, comma))?.[1] ?? "audio/mp4";
-  if (!/^audio\/(mp4|webm|ogg|wav|mpeg)$/i.test(mime)) return null;
-  const bytes = Buffer.from(dataUrl.slice(comma + 1), "base64");
-  if (bytes.length < 800 || bytes.length > 6_000_000) return null;
-  const ext = mime.includes("mp4") ? "mp4" : mime.includes("ogg") ? "ogg" : mime.includes("wav") ? "wav" : "webm";
-  const baseUrl = (env.LLM_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/+$/, "");
-  const form = new FormData();
-  form.append("model", env.LLM_STT_MODEL?.trim() || "whisper-1");
-  form.append("language", "en");
-  form.append("file", new Blob([bytes], { type: mime }), `speech.${ext}`);
-  try {
-    const res = await fetch(`${baseUrl}/audio/transcriptions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-      signal: AbortSignal.timeout(20_000),
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { text?: string };
-    return json.text?.trim() || null;
-  } catch {
-    return null;
-  }
+  if (!env.LLM_API_KEY?.trim()) return null;
+  const r = await transcribeSpeechDetailed(dataUrl, env);
+  return r.ok && r.text ? r.text : null;
 }
 
-/** One spoken thought recorded on the phone (MediaRecorder), returned as text. */
+/**
+ * One spoken thought recorded on the phone (MediaRecorder). Returns the text, or the reason it could not be
+ * transcribed, which the client writes to Diagnostics. The input is bounded so an oversized body is refused
+ * as too_large, not silently cut short.
+ */
 export const transcribeSpeech = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .inputValidator((d: { dataUrl: string }) => ({ dataUrl: String(d?.dataUrl ?? "").slice(0, 9_000_000) }))
-  .handler(async ({ data }): Promise<{ ok: true; text: string } | { ok: false }> => {
-    const text = await transcribeAudio(data.dataUrl);
-    return text ? { ok: true, text } : { ok: false };
-  });
+  .inputValidator((d: { dataUrl: string }) => ({
+    dataUrl: String(d?.dataUrl ?? "").slice(0, STT_MAX_DATA_URL_CHARS + 1),
+  }))
+  .handler(async ({ data }): Promise<SpeechToTextResult> => transcribeSpeechDetailed(data.dataUrl));

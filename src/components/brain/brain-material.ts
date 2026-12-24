@@ -34,7 +34,9 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v6.13.6: voice drift is tracked since the last LLM sync (characters and items from approved memories, typed or spoken notes and chat turns; imports only when opted in). A warning shows in Settings once it crosses a threshold. Refine with LLM runs only on tap, through a connected helper key, and falls back to the rules when the answer fails a strict check. Revert to rules restores the stored baseline.
 // v6.13.7: drift counters are written through one shared ingest function (src/lib/personality-ingest.ts) with a database test that covers the defaults, opted-in imports and skipped imports.
 // v6.13.8: rolls back the zero-key side effects of v6.13.4. With no server speech key, an unreachable browser speech service now shows one plain notice (type with the keyboard instead) and does not schedule a retry; the server recorder, MIME negotiation and the v6.13.4 fixes are unchanged.
-export const BRAIN_BUILD = "v6.13.8";
+// v6.13.9: server speech-to-text failures are written to Diagnostics with their non-secret reason (code, provider, host, model, key variable, HTTP status, MIME, container, size); silence is no longer an error; a failed segment clears the recording flag.
+// v6.13.10: test-only type fix (node assert narrowing in voice-stt.test.ts); no app behaviour change.
+export const BRAIN_BUILD = "v6.13.10";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;

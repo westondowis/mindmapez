@@ -1,5 +1,6 @@
 import type { Recognizer, RecognizerEvents } from "./voice-session.ts";
 import type { VoiceMic } from "./voice-mic.ts";
+import { segmentOutcome } from "./voice-stt.ts";
 
 export const CHUNK_END_SILENCE_MS = 650;
 export const IDLE_WINDOW_MS = 9000;
@@ -51,6 +52,7 @@ export function recorderRecognizer(
   let queue = Promise.resolve();
   let pending = 0;
   let speaking = false;
+  let segment = 0;
   const results: { text: string; final: boolean }[] = [];
 
   const abort = () => {
@@ -68,8 +70,10 @@ export function recorderRecognizer(
     let floor = 0.006;
     let flat = 0;
 
-    const rotate = () => {
+    // One MediaRecorder per segment. `reason` says why this segment began, so the log explains each "engine ready".
+    const rotate = (reason: string) => {
       if (dead) return;
+      const n = ++segment;
       const parts: Blob[] = [];
       const rec = (current = new MediaRecorder(stream, mimeType ? { mimeType } : undefined));
       rec.ondataavailable = (e) => {
@@ -82,6 +86,7 @@ export function recorderRecognizer(
         rec.onstop = () => resolve();
       });
       rec.start(250);
+      ev.onLog?.(`segment ${n} start (${reason}) type=${rec.mimeType || mimeType || "default"}`);
       ev.onReady?.();
       const startTime = performance.now();
       let last = 0;
@@ -91,22 +96,32 @@ export function recorderRecognizer(
         finish = undefined;
         if (rec.state === "inactive") return ev.onError("audio-capture");
         rec.stop();
-        if (speaking) {
+        const heard = speaking;
+        if (!heard) ev.onLog?.(`segment ${n} ended without speech`);
+        if (heard) {
           pending++;
           speaking = false;
           queue = queue
             .then(async () => {
               await stopped;
               if (dead) return;
-              const url = await dataUrl(
-                new Blob(parts, { type: rec.mimeType || mimeType || (prefersMp4(ua) ? "audio/mp4" : "audio/webm") }),
-              );
+              const blob = new Blob(parts, {
+                type: rec.mimeType || mimeType || (prefersMp4(ua) ? "audio/mp4" : "audio/webm"),
+              });
+              ev.onLog?.(`segment ${n} recorded bytes=${blob.size} chunks=${parts.length} type=${blob.type || "none"}`);
+              const url = await dataUrl(blob);
               if (dead) return;
-              const text = (await transcribe(url, request.signal))?.trim();
+              const outcome = segmentOutcome(await transcribe(url, request.signal));
               if (dead) return;
-              if (!text) return ev.onError("transcription");
-              results.push({ text, final: true });
               pending--;
+              // A failed request is an error. A successful one with no words is silence, not an error.
+              if (outcome.kind === "failed") return ev.onError("transcription");
+              if (outcome.kind === "silent") {
+                ev.onLog?.(`segment ${n} transcript empty: nothing to send`);
+                ev.onActivity?.(speaking || pending > 0);
+                return;
+              }
+              results.push({ text: outcome.text, final: true });
               ev.onActivity?.(speaking || pending > 0);
               ev.onResult([...results]);
             })
@@ -120,7 +135,7 @@ export function recorderRecognizer(
           });
         } else {
           try {
-            rotate();
+            rotate(heard ? "after speech" : "after silence");
           } catch {
             ev.onError("audio-capture");
           }
@@ -159,7 +174,7 @@ export function recorderRecognizer(
           end(false);
       }, FRAME_MS);
     };
-    rotate();
+    rotate("first");
   };
   return {
     start: () => {

@@ -223,3 +223,20 @@ describe("TTS gating and the post-reply settle", () => {
     assert.equal(h.recs.length, 2, "the next turn opens at 220 ms");
   });
 });
+
+describe("a failed transcription clears the capture state", () => {
+  beforeEach(() => mock.timers.enable({ apis: ["setTimeout"] }));
+  afterEach(() => mock.timers.reset());
+
+  it("drops the recording flag when the segment fails, so the retry starts from a clean state", () => {
+    const h = harness({ failover: false });
+    h.session.start();
+    h.last().onReady?.();
+    h.last().onActivity?.(true);
+    const recording = () => (h.session as unknown as { recording: boolean }).recording;
+    assert.equal(recording(), true);
+    h.last().onError("transcription");
+    assert.equal(h.session.phase, "error");
+    assert.equal(recording(), false, "an errored session is not recording");
+  });
+});
