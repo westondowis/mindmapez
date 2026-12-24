@@ -30,7 +30,8 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v6.13.2: REST direct writes return the full Memory shape; migration rollback chain drops 0027 before connectors.
 // v6.13.3: Pending Approvals card on Helpers and connectors (approve or reject agent-proposed browser actions); connector token parser accepts only the exact mm_ + 43 shape.
 // v6.13.4: voice uses the server recorder first on iPhone, iPad and Tesla; browser speech that Chromium refuses (network or service-not-allowed) fails over to the recorder and sticks; empty captures show a visible notice; the recorder waits for TTS to finish and the audio session to settle before it listens.
-export const BRAIN_BUILD = "v6.13.4";
+// v6.13.5: voice mirroring learns structure, not phrases (sentence length, openings, framing, tone, never-used stock phrases, up to three complete quotes); imported files stay out unless opted in; Settings regrouped into Account, Brain, Sync and backups, Plan and a confirmed danger zone.
+export const BRAIN_BUILD = "v6.13.5";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;

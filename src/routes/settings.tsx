@@ -1,38 +1,51 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { AccountSignOut } from "@/components/account-sign-out";
 import { AddMemoryTool } from "@/components/add-memory-tool";
-import { DriveBackupCard } from "@/components/drive-backup-card";
-import { BranchCleanupCard } from "@/components/branch-cleanup-card";
 import { AppShell } from "@/components/app-shell";
+import { BranchCleanupRow } from "@/components/branch-cleanup-card";
 import { BrainPersonalityCard } from "@/components/brain-personality";
+import { ConfirmAction } from "@/components/confirm-action";
+import { DriveBackupCard } from "@/components/drive-backup-card";
 import { PageHeader } from "@/components/page-header";
 import { RequireAuth } from "@/components/require-auth";
+import { SettingsRow } from "@/components/settings-row";
+import { SheetDialog } from "@/components/sheet-dialog";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/input";
-import {
-  parseMindBackup,
-  summarizeBackup,
-  type BackupSummary,
-  type MindBackup,
-} from "@/lib/backup";
+import { parseMindBackup, summarizeBackup, type BackupSummary, type MindBackup } from "@/lib/backup";
 import { importMind } from "@/lib/server/backup";
+import { listConnectors } from "@/lib/server/connectors";
 import { getGraph } from "@/lib/server/memories";
 import { getDashboard, resetSampleMind, setPlan } from "@/lib/server/dashboard";
 import { getAccountDraft } from "@/lib/server/persist";
 import { useCurrentUser } from "@/lib/auth/use-current-user";
+import { syncStatus } from "@/lib/settings-status";
 import { FREE_MEMORY_LIMIT } from "@/lib/types";
-import { formatRelative } from "@/lib/utils";
+import { cn, formatRelative } from "@/lib/utils";
 
 export const Route = createFileRoute("/settings")({ component: SettingsRoute });
+
+/** One surface for every settings card: same border, padding and radius. */
+const CARD = "rounded-xl border border-border bg-card p-5";
 
 function SettingsRoute() {
   return (
     <RequireAuth>
       <SettingsPage />
     </RequireAuth>
+  );
+}
+
+/** A labelled group of cards. The kicker names the area; each card title sits one level below it. */
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="mt-8 first:mt-6">
+      <h2 className="px-1 text-[11px] font-medium uppercase tracking-[0.16em] text-muted-foreground">{title}</h2>
+      <div className="mt-2 space-y-3">{children}</div>
+    </section>
   );
 }
 
@@ -43,8 +56,11 @@ function SettingsPage() {
   const [pendingBackup, setPendingBackup] = useState<{ backup: MindBackup; summary: BackupSummary } | null>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [paste, setPaste] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const q = useQuery({ queryKey: ["dashboard"], queryFn: () => getDashboard() });
   const draft = useQuery({ queryKey: ["account-draft"], queryFn: () => getAccountDraft() });
+  const connectors = useQuery({ queryKey: ["connectors"], queryFn: () => listConnectors() });
   const plan = useMutation({
     mutationFn: setPlan,
     onSuccess: async () => {
@@ -59,7 +75,30 @@ function SettingsPage() {
       toast.success("Sample mind restored");
     },
   });
-  const [exporting, setExporting] = useState(false);
+  const imp = useMutation({
+    mutationFn: (backup: MindBackup) => importMind({ data: { backup } }),
+    onSuccess: async (res) => {
+      if (!res.ok) {
+        toast.error(res.error);
+        return;
+      }
+      setPendingBackup(null);
+      setPaste("");
+      setPasteOpen(false);
+      await qc.invalidateQueries();
+      const label = `Restored ${res.summary.branchCount} branches and ${res.summary.memoryCount} memories.`;
+      if (res.datasetsSkipped > 0) {
+        toast.warning(`${label} ${res.datasetsSkipped} dataset(s) could not be restored and were skipped.`);
+      } else {
+        toast.success(label);
+      }
+    },
+    onError: () => toast.error("Could not restore that backup."),
+  });
+  const d = q.data;
+  const status = syncStatus(draft.data?.lastSavedAt, Date.now());
+  const activeAgents = connectors.data?.connectors.filter((c) => c.status === "active" && c.kind !== "model_agent").length;
+
   async function exportJson() {
     setExporting(true);
     try {
@@ -89,27 +128,6 @@ function SettingsPage() {
       setExporting(false);
     }
   }
-  const imp = useMutation({
-    mutationFn: (backup: MindBackup) => importMind({ data: { backup } }),
-    onSuccess: async (res) => {
-      if (!res.ok) {
-        toast.error(res.error);
-        return;
-      }
-      setPendingBackup(null);
-      setPaste("");
-      setPasteOpen(false);
-      await qc.invalidateQueries();
-      const label = `Restored ${res.summary.branchCount} branches and ${res.summary.memoryCount} memories.`;
-      if (res.datasetsSkipped > 0) {
-        toast.warning(`${label} ${res.datasetsSkipped} dataset(s) could not be restored and were skipped.`);
-      } else {
-        toast.success(label);
-      }
-    },
-    onError: () => toast.error("Could not restore that backup."),
-  });
-  const d = q.data;
 
   function stageBackup(raw: unknown) {
     const parsed = parseMindBackup(raw);
@@ -124,173 +142,181 @@ function SettingsPage() {
     <AppShell>
       <div className="mx-auto max-w-xl">
         <PageHeader kicker="Account" title="Settings" description="Your mesh, your plan, your data." />
-        <div className="mb-4">
-          <AddMemoryTool />
-        </div>
-        <BrainPersonalityCard />
-        <section className="rounded-xl border border-border bg-card p-5">
-          <h2 className="font-display text-xl">You</h2>
-          <p className="mt-2 text-sm text-foreground">{user?.displayName ?? "Signed in"}</p>
-          {user?.primaryEmail ? <p className="text-sm text-muted-foreground">{user.primaryEmail}</p> : null}
-          <p className="mt-3 text-xs text-muted-foreground">
-            {draft.data?.lastSavedAt
-              ? `Last saved ${formatRelative(draft.data.lastSavedAt)}`
-              : "Your mesh saves to this account as you capture and move nodes."}
-          </p>
-          <div className="mt-4">
-            <AccountSignOut />
-          </div>
-        </section>
-        <section className="mt-4 rounded-xl border border-border bg-card p-5">
-          <h2 className="font-display text-xl">Tagging system</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            See your Primary and Secondary tags, lock them into a tier by dragging, and follow a tag across every
-            sector, branch and memory it touches. Tags can also decide what a connector may read.
-          </p>
-          <Button asChild className="mt-4" variant="outline">
-            <Link to="/tags">Open tagging system</Link>
-          </Button>
-        </section>
-        <section className="mt-4 rounded-xl border border-border bg-card p-5">
-          <h2 className="font-display text-xl">Helpers and connectors</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Connect agents (Grok, MCP apps, Gemini Enterprise), models with your own key, and apps such as Google and
-            Microsoft. Each agent gets its own token and scope, and every action it takes is logged.
-          </p>
-          <Button asChild className="mt-4 min-h-11" variant="outline">
-            <Link to="/connectors">Open helpers and connectors</Link>
-          </Button>
-        </section>
-        <DriveBackupCard />
-        <BranchCleanupCard />
-        <section className="mt-4 rounded-xl border border-highlight/40 bg-card p-5">
-          <h2 className="font-display text-xl">Backup & restore</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Download a JSON snapshot of your whole mind — branches, nested maps, recordings,
-            transcripts, tags, and the eight main brain labels. After a reset or a new account,
-            bring that file back and your mesh returns.
-          </p>
-          <p className="mt-2 text-xs text-muted-foreground">
-            {d
-              ? `${d.memoryCount} memories · ${d.voiceCount} recordings · ${d.connectionCount} links on this account.`
-              : "Loading counts…"}
-          </p>
-          <div className="mt-4 flex flex-wrap gap-2">
-            <Button type="button" onClick={() => void exportJson()} disabled={exporting}>
-              {exporting ? "Preparing file…" : "Export JSON"}
-            </Button>
-            <Button type="button" variant="outline" onClick={() => fileRef.current?.click()}>
-              Restore from file
-            </Button>
-            <Button type="button" variant="ghost" onClick={() => setPasteOpen((v) => !v)}>
-              Paste JSON
-            </Button>
-          </div>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="application/json,.json"
-            className="hidden"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.target.value = "";
-              if (!file) return;
-              void file.text().then((text) => stageBackup(text));
-            }}
-          />
-          {pasteOpen ? (
-            <div className="mt-4">
-              <label className="block text-xs text-muted-foreground" htmlFor="backup-paste">
-                Paste a MindMesh JSON backup
-              </label>
-              <Textarea
-                id="backup-paste"
-                className="mt-1 min-h-28 font-mono text-xs"
-                value={paste}
-                onChange={(e) => setPaste(e.target.value)}
-                placeholder='{ "format": "mindmesh-backup", ... }'
-              />
-              <Button
-                type="button"
-                className="mt-2"
-                variant="secondary"
-                disabled={!paste.trim()}
-                onClick={() => stageBackup(paste)}
-              >
-                Read pasted backup
-              </Button>
+
+        <Group title="Account">
+          <section className={cn(CARD, "flex items-center justify-between gap-3")}>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium text-foreground">{user?.displayName ?? "Signed in"}</p>
+              {user?.primaryEmail ? <p className="truncate text-xs text-muted-foreground">{user.primaryEmail}</p> : null}
             </div>
-          ) : null}
-          {pendingBackup ? (
-            <div className="mt-4 rounded-lg border border-highlight/50 bg-highlight/10 p-4">
-              <p className="font-display text-lg">Ready to restore {pendingBackup.summary.displayName}</p>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {pendingBackup.summary.branchCount} branches · {pendingBackup.summary.memoryCount} memories ·{" "}
-                {pendingBackup.summary.voiceCount} recordings
-                {pendingBackup.summary.exportedAt
-                  ? ` · exported ${formatRelative(pendingBackup.summary.exportedAt)}`
-                  : ""}
+            <AccountSignOut />
+          </section>
+        </Group>
+
+        <Group title="Brain">
+          <BrainPersonalityCard />
+          <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+            <SettingsRow
+              to="/tags"
+              title="Tagging system"
+              description="Primary and secondary tags, their tiers, and what connectors may read."
+              badge="Primary · Secondary"
+            />
+            <SettingsRow
+              to="/connectors"
+              title="Helpers and connectors"
+              description="Agents, your own model keys, and apps. Each agent has its own token and scope."
+              badge={activeAgents !== undefined ? `${activeAgents} active` : undefined}
+            />
+            <BranchCleanupRow />
+            <SettingsRow
+              title="Add memory from another AI"
+              description="Paste a reply from any chat app. It is sorted into your Review queue."
+              onClick={() => setImportOpen(true)}
+            />
+          </div>
+        </Group>
+
+        <Group title="Sync & backups">
+          <section className={CARD}>
+            <p role="status" className="flex items-center gap-2 text-sm">
+              <span
+                aria-hidden
+                className={cn(
+                  "size-2 shrink-0 rounded-full",
+                  status.tone === "ok" ? "bg-primary" : status.tone === "stale" ? "bg-highlight" : "bg-muted-foreground/40",
+                )}
+              />
+              <span className="text-foreground">{status.label}</span>
+            </p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Nodes, layout, voice recordings and transcripts belong to this sign-in. Switching devices restores the same mesh.
+            </p>
+
+            <div className="mt-5 border-t border-border pt-5">
+              <DriveBackupCard />
+            </div>
+
+            <div className="mt-5 space-y-3 border-t border-border pt-5">
+              <h3 className="font-display text-base">Backup file</h3>
+              <p className="text-sm text-muted-foreground">
+                A JSON snapshot of your whole mind: branches, nested maps, recordings, transcripts, tags, and the eight main brain labels.
+                Bring it back after a reset or on a new account.
               </p>
-              <p className="mt-2 text-xs text-muted-foreground">
-                This replaces the mind on this account. Export first if you want to keep what is here now.
+              <p className="text-xs text-muted-foreground">
+                {d ? `${d.memoryCount} memories · ${d.voiceCount} recordings · ${d.connectionCount} links on this account.` : "Loading counts…"}
               </p>
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant="highlight"
-                  disabled={imp.isPending}
-                  onClick={() => imp.mutate(pendingBackup.backup)}
-                >
-                  {imp.isPending ? "Restoring…" : "Replace my mind"}
+              <div className="flex flex-wrap gap-2">
+                <Button type="button" variant="secondary" onClick={() => void exportJson()} disabled={exporting}>
+                  {exporting ? "Preparing file…" : "Export JSON"}
                 </Button>
-                <Button type="button" variant="ghost" onClick={() => setPendingBackup(null)}>
-                  Cancel
+                <Button type="button" variant="outline" onClick={() => fileRef.current?.click()}>
+                  Restore from file
+                </Button>
+                <Button type="button" variant="ghost" onClick={() => setPasteOpen((v) => !v)}>
+                  Paste JSON
                 </Button>
               </div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = "";
+                  if (!file) return;
+                  void file.text().then((text) => stageBackup(text));
+                }}
+              />
+              {pasteOpen ? (
+                <div>
+                  <label className="block text-xs text-muted-foreground" htmlFor="backup-paste">
+                    Paste a MindMesh JSON backup
+                  </label>
+                  <Textarea
+                    id="backup-paste"
+                    className="mt-1 min-h-28 font-mono text-xs"
+                    value={paste}
+                    onChange={(e) => setPaste(e.target.value)}
+                    placeholder='{ "format": "mindmesh-backup", ... }'
+                  />
+                  <Button type="button" className="mt-2" variant="secondary" disabled={!paste.trim()} onClick={() => stageBackup(paste)}>
+                    Read pasted backup
+                  </Button>
+                </div>
+              ) : null}
+              {pendingBackup ? (
+                <div className="rounded-lg border border-highlight/50 bg-highlight/10 p-4">
+                  <p className="font-display text-lg">Ready to restore {pendingBackup.summary.displayName}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {pendingBackup.summary.branchCount} branches · {pendingBackup.summary.memoryCount} memories ·{" "}
+                    {pendingBackup.summary.voiceCount} recordings
+                    {pendingBackup.summary.exportedAt ? ` · exported ${formatRelative(pendingBackup.summary.exportedAt)}` : ""}
+                  </p>
+                  <p className="mt-2 text-xs text-muted-foreground">
+                    This replaces the mind on this account. Export first if you want to keep what is here now.
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    <Button type="button" variant="destructive" disabled={imp.isPending} onClick={() => imp.mutate(pendingBackup.backup)}>
+                      {imp.isPending ? "Restoring…" : "Replace my mind"}
+                    </Button>
+                    <Button type="button" variant="ghost" onClick={() => setPendingBackup(null)}>
+                      Cancel
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
             </div>
-          ) : null}
-        </section>
-        <section className="mt-4 rounded-xl border border-border bg-card p-5">
-          <h2 className="font-display text-xl">Account memory</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Nodes, layout, voice recordings, and transcripts belong to this sign-in. Switching devices or
-            coming back later restores the same mesh. Signing out writes any unsaved capture first so
-            nothing is left in the tab. Use Export JSON before a rebuild if you want a file you can hold onto.
-          </p>
-        </section>
-        <section className="mt-4 rounded-xl border border-border bg-card p-5">
-          <h2 className="font-display text-xl">Plan</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Free holds {FREE_MEMORY_LIMIT} memories with the basic mesh. Pro unlocks unlimited capture, the
-            assistant, and advanced search.
-          </p>
-          <p className="mt-3 text-sm">
-            Current: <span className="text-primary">{d?.plan === "pro" ? "Pro" : "Free"}</span>
-            {d ? ` · ${d.memoryCount} memories` : null}
-          </p>
-          <div className="mt-4 flex gap-2">
-            {d?.plan === "pro" ? (
-              <Button variant="outline" onClick={() => plan.mutate({ data: "free" })}>
-                Switch to Free
-              </Button>
-            ) : (
-              <Button variant="highlight" onClick={() => plan.mutate({ data: "pro" })}>
-                Upgrade to Pro
-              </Button>
-            )}
-          </div>
-        </section>
-        <section className="mt-4 rounded-xl border border-border bg-card p-5">
-          <h2 className="font-display text-xl">Sample mind</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Restore the starter network of golf, real estate, family, and mindset memories. This replaces your
-            current mesh for this account.
-          </p>
-          <Button className="mt-4" variant="outline" onClick={() => reset.mutate()}>
-            Reset sample mind
-          </Button>
-        </section>
+          </section>
+        </Group>
+
+        <Group title="Plan">
+          <section className={CARD}>
+            <p className="text-sm text-muted-foreground">
+              Free holds {FREE_MEMORY_LIMIT} memories with the basic mesh. Pro unlocks unlimited capture, the assistant, and advanced search.
+            </p>
+            <p className="mt-3 text-sm">
+              Current: <span className="text-primary">{d?.plan === "pro" ? "Pro" : "Free"}</span>
+              {d ? ` · ${d.memoryCount} memories` : null}
+            </p>
+            <div className="mt-4 flex gap-2">
+              {d?.plan === "pro" ? (
+                <Button variant="outline" onClick={() => plan.mutate({ data: "free" })}>
+                  Switch to Free
+                </Button>
+              ) : (
+                <Button variant="highlight" onClick={() => plan.mutate({ data: "pro" })}>
+                  Upgrade to Pro
+                </Button>
+              )}
+            </div>
+          </section>
+        </Group>
+
+        <Group title="Danger zone">
+          <section className={cn(CARD, "border-destructive/40")}>
+            <h3 className="font-display text-base">Sample mind</h3>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Restore the starter network of golf, real estate, family, and mindset memories. This replaces your current mesh for this account.
+            </p>
+            <div className="mt-4">
+              <ConfirmAction
+                label="Reset sample mind"
+                title="Replace your mesh with the sample mind?"
+                description="Your current branches and memories for this account are replaced. Export a backup first if you want to keep them."
+                confirmLabel="Replace with sample"
+                pending={reset.isPending}
+                onConfirm={() => reset.mutate()}
+              />
+            </div>
+          </section>
+        </Group>
       </div>
+
+      <SheetDialog open={importOpen} title="Add memory from another AI" onClose={() => setImportOpen(false)}>
+        <AddMemoryTool embedded />
+      </SheetDialog>
     </AppShell>
   );
 }

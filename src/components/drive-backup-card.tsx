@@ -116,8 +116,8 @@ export function DriveBackupCard() {
   }
 
   return (
-    <section className="mt-4 rounded-xl border border-highlight/40 bg-card p-5">
-      <h2 className="font-display text-xl">Google Drive</h2>
+    <div className="space-y-3">
+      <h3 className="font-display text-base">Google Drive</h3>
       <p className="mt-2 text-sm text-muted-foreground">
         Save overwrites MindMesh.json. Save a copy keeps the old backups too. No token to paste.
       </p>
@@ -162,6 +162,6 @@ export function DriveBackupCard() {
           ))}
         </ul>
       )}
-    </section>
+    </div>
   );
 }
