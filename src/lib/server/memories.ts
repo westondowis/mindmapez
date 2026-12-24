@@ -10,6 +10,7 @@ import { isBlockedTag, normalizeTagName } from "@/lib/tag-intel";
 import { autoTagText, syncMemoryTags } from "@/lib/tags-core";
 import { linkTargetsFor } from "@/lib/branch-target";
 import { llmChat, organizeMemory, suggestTags, transcribeAudio } from "./ai";
+import { recordIngest } from "./personality";
 import { cacheDocumentDigest, documentForDigest, parseDigestReply, saveArtifactStateCore } from "@/lib/digestion/artifact-store";
 import { inlineMediaOrNull, validateViewerFields, type JsonObject, type ViewerType } from "@/lib/digestion/viewer-types";
 import type { Sql } from "@/lib/db";
@@ -234,6 +235,10 @@ export async function createMemoryForUser(sql: Sql, userId: string, data: Create
       `;
 
       await syncMemoryTags(sql, context.userId, id, tagList);
+      // Typed and spoken memories feed the voice drift counters. Never fails the save.
+      if (data.memoryType === "text" || data.memoryType === "voice") {
+        await recordIngest(sql, context.userId, body, data.memoryType === "voice" ? "voice" : "note").catch(() => undefined);
+      }
 
       const pinned = data.conceptId
         ? await sql<{ id: string; name: string; kind: string }>`

@@ -1,5 +1,5 @@
 import { resolveBranch } from "./voice-data";
-import { distillUserPersonality } from "./personality";
+import { distillUserPersonality, recordIngest } from "./personality";
 import { noteVoiceTurn } from "./voice-style";
 import { autoTagText, syncMemoryTags } from "@/lib/tags-core";
 import { createServerFn } from "@tanstack/react-start";
@@ -174,10 +174,10 @@ export const approveReviewItem = createServerFn({ method: "POST" })
     const userId = context.userId;
     try {
       const approved = await withTransaction(async (tx) => {
-        const claimed = await tx<{ raw: string }>`
+        const claimed = await tx<{ raw: string; source_kind: string | null }>`
           update pending_reviews set status = 'approved'
           where id = ${data.id} and user_id = ${userId} and status = 'pending'
-          returning raw
+          returning raw, source_kind
         `;
         const raw = claimed[0]?.raw;
         if (!raw) throw new Error("That item was already handled.");
@@ -265,6 +265,9 @@ export const approveReviewItem = createServerFn({ method: "POST" })
             values (${newId()}, ${userId}, 'memory', ${id}, 'concept', ${conceptId}, 0.7, 'voice review', 'accepted')
           `;
         }
+        // Same rule as the voice engine: anything not from a voice recording is imported reference material.
+        const kind = claimed[0]?.source_kind;
+        await recordIngest(tx, userId, raw, kind && kind !== "voice" ? "import" : "voice");
         await tx`update user_settings set last_saved_at = now() where user_id = ${userId}`;
         return { ok: true as const, memoryId: id, conceptId };
       });
