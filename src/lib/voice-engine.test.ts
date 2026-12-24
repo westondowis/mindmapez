@@ -28,6 +28,12 @@ describe("engine choice", () => {
     assert.equal(dictationEngine({ ios: true, tesla: true, browserSpeechOff: true, serverRecorder: false }), "browser");
   });
 
+  it("with no speech key, no device routes to the recorder: Tesla, iPhone, or a failed browser speech", () => {
+    assert.equal(dictationEngine({ ios: false, tesla: true, serverRecorder: false }), "browser");
+    assert.equal(dictationEngine({ ios: true, serverRecorder: false }), "browser");
+    assert.equal(dictationEngine({ ios: false, browserSpeechOff: true, serverRecorder: false }), "browser");
+  });
+
   it("detects Tesla's in-car browser by UA, and not the masked desktop UA", () => {
     assert.equal(isTeslaBrowser(TESLA_UA), true);
     assert.equal(isTeslaBrowser("Mozilla/5.0 (Tesla; Model 3) Chromium"), true);
