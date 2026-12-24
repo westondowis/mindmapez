@@ -5,6 +5,27 @@ export const CHUNK_END_SILENCE_MS = 650;
 export const IDLE_WINDOW_MS = 9000;
 const FRAME_MS = 40;
 
+/**
+ * WebKit (iPhone, iPad, Safari on a Mac) records MP4 best; Chromium and Tesla's browser record WebM/Opus.
+ * Tesla's UA says "X11; Linux" and "QtCarBrowser Safari", so it is not mistaken for Safari here.
+ */
+export function prefersMp4(ua: string): boolean {
+  if (/iPhone|iPad|iPod/i.test(ua)) return true;
+  return /Macintosh/i.test(ua) && /Safari/i.test(ua) && !/Chrome|Chromium/i.test(ua);
+}
+
+/** MIME types to try for MediaRecorder, best first for this user agent. */
+export function recorderMimeOrder(ua: string): string[] {
+  return prefersMp4(ua)
+    ? ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"]
+    : ["audio/webm;codecs=opus", "audio/webm", "audio/mp4", "audio/ogg"];
+}
+
+/** The first supported type, or undefined: the caller then uses the browser's default recorder. */
+export function pickRecorderMimeType(isSupported: (t: string) => boolean, ua: string): string | undefined {
+  return recorderMimeOrder(ua).find((t) => isSupported(t));
+}
+
 function dataUrl(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -41,9 +62,8 @@ export function recorderRecognizer(
   const start = async () => {
     const { ctx, stream, analyser } = await mic.open();
     if (dead) return;
-    const mimeType = ["audio/mp4", "audio/webm;codecs=opus", "audio/webm", "audio/ogg"].find((t) =>
-      MediaRecorder.isTypeSupported?.(t),
-    );
+    const ua = navigator.userAgent || "";
+    const mimeType = pickRecorderMimeType((t) => !!MediaRecorder.isTypeSupported?.(t), ua);
     const samples = new Float32Array(analyser.fftSize);
     let floor = 0.006;
     let flat = 0;
@@ -79,7 +99,7 @@ export function recorderRecognizer(
               await stopped;
               if (dead) return;
               const url = await dataUrl(
-                new Blob(parts, { type: rec.mimeType || mimeType || "audio/mp4" }),
+                new Blob(parts, { type: rec.mimeType || mimeType || (prefersMp4(ua) ? "audio/mp4" : "audio/webm") }),
               );
               if (dead) return;
               const text = (await transcribe(url, request.signal))?.trim();
@@ -148,7 +168,8 @@ export function recorderRecognizer(
       });
     },
     waitsForReady: true,
-    // Recorder capture (iPhone) starts its next utterance by itself after a reply: no tap needed.
+    engine: "recorder",
+    // Recorder capture (iPhone, Tesla) starts its next utterance by itself after a reply: no tap needed.
     resumes: true,
     nextTurn: () => {
       results.length = 0;

@@ -162,11 +162,67 @@ export function preferRecognitionOnly(): boolean {
 }
 
 /**
- * Dictation engine per platform. iPhone records on the phone and transcribes on the server whenever a
- * server key is set (MediaRecorder, no WebKit speech engine). The browser's speech engine is the fallback.
+ * Tesla's in-car browser (its UA contains `Tesla` or `QtCarBrowser`). Firmware updates sometimes mask this,
+ * in which case the browser-speech failover below takes over.
  */
-export function dictationEngine(p: { ios: boolean; serverRecorder: boolean }): "recorder" | "browser" {
-  return p.ios && p.serverRecorder ? "recorder" : "browser";
+export function isTeslaBrowser(ua: string = typeof navigator === "undefined" ? "" : navigator.userAgent || ""): boolean {
+  return /\bTesla\b|QtCarBrowser/i.test(ua);
+}
+
+const BROWSER_SPEECH_OFF_KEY = "mindmeld.voice.browserSpeechUnavailable";
+
+/** Storage that may be missing or throw (private windows, blocked site data). Reads return null then. */
+function safeLocalStorage(): Storage | null {
+  try {
+    return typeof localStorage === "undefined" ? null : localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sticky flag: this browser's speech service failed (network or service-not-allowed) and the server recorder
+ * took over. Later turns skip the browser engine and go straight to the recorder.
+ */
+export function browserSpeechUnavailable(storage: Storage | null = safeLocalStorage()): boolean {
+  try {
+    return storage?.getItem(BROWSER_SPEECH_OFF_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function markBrowserSpeechUnavailable(storage: Storage | null = safeLocalStorage()): void {
+  try {
+    storage?.setItem(BROWSER_SPEECH_OFF_KEY, "1");
+  } catch {
+    /* storage refused: the failover still applies for this page */
+  }
+}
+
+/**
+ * Dictation engine per platform. The server recorder (MediaRecorder + server transcription) is primary on
+ * iPhone/iPad and in Tesla's browser whenever the server can transcribe. Anywhere else the browser's speech
+ * engine is used, until it fails on this device (sticky flag), then the recorder takes over.
+ */
+export function dictationEngine(p: {
+  ios: boolean;
+  serverRecorder: boolean;
+  tesla?: boolean;
+  browserSpeechOff?: boolean;
+}): "recorder" | "browser" {
+  if (!p.serverRecorder) return "browser";
+  return p.ios || p.tesla || p.browserSpeechOff ? "recorder" : "browser";
+}
+
+/** The engine for this device right now: reads the user agent and the sticky failover flag. */
+export function currentDictationEngine(serverRecorder: boolean): "recorder" | "browser" {
+  return dictationEngine({
+    ios: isIOSWebKit(),
+    tesla: isTeslaBrowser(),
+    serverRecorder,
+    browserSpeechOff: browserSpeechUnavailable(),
+  });
 }
 
 /** Audio-route settle before the next capture opens after the assistant's voice ends (spec: 180–250 ms). */

@@ -53,6 +53,7 @@ export function createBrowserRecognizer(
   r.onend = () => ev.onEnd();
   r.onerror = (e) => ev.onError(e?.error);
   return {
+    engine: "browser",
     waitsForReady: true,
     nextTurn: () => {
       offset = count;
