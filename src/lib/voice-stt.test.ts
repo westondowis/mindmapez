@@ -19,6 +19,13 @@ import {
 
 const ascii = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 
+/** The route for an env that has a provider; fails the test if it does not. */
+function configured(env: Record<string, string | undefined>) {
+  const r = sttRoute(env);
+  if (r.provider === "none") throw new Error("expected a configured provider");
+  return r;
+}
+
 describe("container sniffing (what the bytes really are)", () => {
   it("recognises an iOS MP4/M4A chunk by its ftyp box", () => {
     const bytes = new Uint8Array([0, 0, 0, 0x18, ...ascii("ftypM4A ")]);
@@ -102,10 +109,10 @@ describe("provider routing", () => {
   });
 
   it("LLM_BASE_URL and LLM_STT_MODEL override the endpoint and model, and trailing slashes are dropped", () => {
-    const r = sttRoute({ LLM_API_KEY: "k", LLM_BASE_URL: "https://gw.example/v1//", LLM_STT_MODEL: "gpt-4o-transcribe" });
+    const r = configured({ LLM_API_KEY: "k", LLM_BASE_URL: "https://gw.example/v1//", LLM_STT_MODEL: "gpt-4o-transcribe" });
     assert.equal(r.provider, "openai_compat");
-    assert.equal(r.provider === "none" ? "" : r.baseUrl, "https://gw.example/v1");
-    assert.equal(r.provider === "none" ? "" : r.model, "gpt-4o-transcribe");
+    assert.equal(r.baseUrl, "https://gw.example/v1");
+    assert.equal(r.model, "gpt-4o-transcribe");
   });
 
   it("XAI_API_KEY alone uses api.x.ai, and XAI_STT_MODEL can name the model", () => {
@@ -116,8 +123,7 @@ describe("provider routing", () => {
       model: "whisper-1",
       keySource: "XAI_API_KEY",
     });
-    const r = sttRoute({ XAI_API_KEY: "x", XAI_STT_MODEL: "grok-stt" });
-    assert.equal(r.provider === "none" ? "" : r.model, "grok-stt");
+    assert.equal(configured({ XAI_API_KEY: "x", XAI_STT_MODEL: "grok-stt" }).model, "grok-stt");
   });
 
   it("LLM_API_KEY wins over XAI_API_KEY, and a blank LLM_API_KEY is ignored", () => {
@@ -126,9 +132,9 @@ describe("provider routing", () => {
   });
 
   it("an LLM_BASE_URL pointing at xAI is still reported as its host, so a model mismatch is visible", () => {
-    const r = sttRoute({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.x.ai/v1" });
-    assert.equal(r.provider === "none" ? "" : r.host, "api.x.ai");
-    assert.equal(r.provider === "none" ? "" : r.model, "whisper-1");
+    const r = configured({ LLM_API_KEY: "k", LLM_BASE_URL: "https://api.x.ai/v1" });
+    assert.equal(r.host, "api.x.ai");
+    assert.equal(r.model, "whisper-1");
   });
 
   it("hostOf keeps only the host and tolerates a bad URL", () => {
