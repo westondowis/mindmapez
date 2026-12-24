@@ -7,6 +7,12 @@ export type Phase =
 /** Shown when speech was sent or finished but no words came back: the state is kept and recoverable, never a silent reset. */
 export const NO_SPEECH_MESSAGE = "I didn't catch that. Tap to try again.";
 
+/** Shown when a capture ends with nothing heard and the session goes idle: never a silent reset. */
+export const EMPTY_CAPTURE_NOTICE = "Didn't catch that — tap to try again.";
+
+/** Shown when the browser's speech service is unreachable and capture moves to the server recorder without a tap. */
+export const RECORDER_SWITCH_NOTICE = "Switched to Recorder — tap once to talk.";
+
 export type RecognizerEvents = {
   onResult: (results: { text: string; final: boolean }[]) => void;
   onEnd: () => void;
@@ -27,6 +33,8 @@ export type Recognizer = {
   waitsForReady?: boolean;
   /** True when the engine starts its next utterance by itself after a reply (recorder capture). Browser engines on iOS need a tap. */
   resumes?: boolean;
+  /** Which engine this is. A browser engine that cannot reach its speech service fails over to the recorder. */
+  engine?: "browser" | "recorder";
 };
 
 export type RealtimeEvents = {
@@ -83,8 +91,16 @@ export type SessionOptions = {
   onBargeIn?: () => void;
   /** iOS WebKit: single-utterance recognizers (each is restarted by the session, so the thought is never cut). */
   iosSingle: boolean;
-  /** False disables the live recognizer during speech (set for the recorder adapter). Default: on. */
-  voiceBargeIn?: boolean;
+  /**
+   * False disables the live recognizer during speech. The recorder engine must not listen while the assistant
+   * speaks, so the panel passes a function that reads the engine at that moment. Default: on.
+   */
+  voiceBargeIn?: boolean | (() => boolean);
+  /**
+   * The browser's speech service failed on this device (network or service-not-allowed). Return true when the
+   * server recorder can take over: the session then fails over instead of showing the dead-end message.
+   */
+  onBrowserSpeechFailed?: () => boolean;
   /** Words heard over the assistant before it is an interruption (default 2). */
   bargeMinWords?: number;
   isContinuous: () => boolean;
@@ -366,6 +382,13 @@ export class VoiceSession {
         onError: (code) => {
           this.opts.onLog?.(`engine error ${code ?? "unknown"} current=${current()}`);
           if (!current()) return;
+          // The browser's speech service is unreachable here: remember it and capture on the server recorder.
+          if (
+            rec?.engine === "browser" &&
+            (code === "network" || code === "service-not-allowed") &&
+            this.opts.onBrowserSpeechFailed?.()
+          )
+            return this.failOverToRecorder();
           if (code === "not-allowed" || code === "service-not-allowed") {
             if (this.autoOpened && !rec?.waitsForReady) return this.toIdle();
             this.captureFailure(
@@ -393,7 +416,7 @@ export class VoiceSession {
                 ? "The browser's speech service couldn't be reached. Check your connection and tap to retry."
                 : "Dictation stopped (" + (code || "unknown error") + "). Tap to retry.",
             );
-          else this.toIdle();
+          else this.idleWithNotice();
         },
       },
     );
@@ -473,7 +496,7 @@ export class VoiceSession {
         this.captureFailure(
           "This browser stopped dictation repeatedly. Check speech recognition access or enable server transcription.",
         );
-      else this.toIdle();
+      else this.idleWithNotice();
       return;
     }
     if (!t) this.idleRestarts++;
@@ -505,6 +528,30 @@ export class VoiceSession {
     );
   }
 
+  /** Idle, with a visible notice that the capture came back empty. Never a silent reset. */
+  private idleWithNotice() {
+    this.opts.onReply?.(EMPTY_CAPTURE_NOTICE);
+    this.toIdle();
+  }
+
+  /** The browser's speech service is unreachable on this device: capture continues on the server recorder. */
+  private failOverToRecorder() {
+    this.opts.onLog?.("browser speech unreachable: continuing on the server recorder");
+    this.clearRestart();
+    this.heardSpeech = false;
+    this.idleRestarts = 0;
+    this.teardownRecognizer();
+    if (this.autoOpened) {
+      // Re-opened without a tap: the recorder needs a gesture to take the microphone, so ask for one.
+      this.opts.onReply?.(RECORDER_SWITCH_NOTICE);
+      this.toIdle();
+      return;
+    }
+    const gen = ++this.gen;
+    this.setPhase("connecting");
+    this.whenReady(() => this.openRecognizer(gen));
+  }
+
   private toIdle() {
     this.active = false;
     this.gen++;
@@ -533,7 +580,7 @@ export class VoiceSession {
     if (this.phase === "listening") {
       if (this.text()) this.commit();
       else if (this.needsRecovery()) this.captureFailure(NO_SPEECH_MESSAGE);
-      else this.toIdle();
+      else this.toIdle(); // a deliberate tap-to-stop with nothing said is a stop, not an empty capture
       return;
     }
     this.start();
@@ -542,7 +589,7 @@ export class VoiceSession {
   private commit() {
     const text = this.text();
     this.opts.onLog?.(`commit chars=${text.length}`);
-    if (!text) return this.needsRecovery() ? this.captureFailure(NO_SPEECH_MESSAGE) : this.toIdle();
+    if (!text) return this.needsRecovery() ? this.captureFailure(NO_SPEECH_MESSAGE) : this.idleWithNotice();
     if (this.duplex && this.opts.isContinuous() && !this.sendOnEnd) {
       this.clearTimer();
       this.rec?.nextTurn?.();
@@ -581,7 +628,11 @@ export class VoiceSession {
       finished = true;
       if (!isError && this.duplex && this.active && this.opts.isContinuous()) {
         this.opts.onSpeaking?.(false);
-        this.setPhase("listening");
+        // "Listening" only while a recognizer really runs. A restart still pending is "connecting".
+        // Anything else is the honest tap-to-reply state (idle), not a dead "Listening".
+        if (this.rec) this.setPhase("listening");
+        else if (this.restartTimer || this.pendingOpen) this.setPhase("connecting");
+        else this.toIdle();
         return;
       }
       this.teardownRecognizer();
@@ -616,7 +667,9 @@ export class VoiceSession {
   private listenWhileSpeaking(turn: number) {
     if (!this.active || !this.opts.isContinuous() || !this.opts.isUserSpeech) return;
     // Recorder-based capture (iPhone) would transcribe the assistant's own voice: interrupt by tap instead.
-    if (this.opts.voiceBargeIn === false) return;
+    const bargeIn =
+      typeof this.opts.voiceBargeIn === "function" ? this.opts.voiceBargeIn() : this.opts.voiceBargeIn;
+    if (bargeIn === false) return;
     const open = () => turn === this.turn && this.phase === "speaking" && this.active;
     const launch = () => {
       if (!open()) return;

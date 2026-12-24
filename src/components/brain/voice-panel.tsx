@@ -17,10 +17,11 @@ import {
   RECOGNIZER_SETTLE_MS,
   SILENT_WAV,
   VAD_SILENCE_MS,
-  dictationEngine,
+  currentDictationEngine,
   isEchoOf,
   isIOSWebKit,
   adaptivePause,
+  markBrowserSpeechUnavailable,
 } from "@/lib/voice";
 import { createTurnProcessor } from "@/lib/voice-ingest";
 import type { VoiceGlow } from "@/lib/voice-glow";
@@ -279,15 +280,18 @@ export function VoicePanel({
             }
           },
           createRecognizer: (o, ev) => {
-            // iPhone records on the phone and transcribes on the server; the browser engine is only the fallback.
-            recorderMode.current =
-              dictationEngine({ ios: iosSingle, serverRecorder: !!live.current.capabilities?.recorder }) ===
-              "recorder";
+            // The server recorder is primary on iPhone, iPad and Tesla, and wherever browser speech has failed
+            // on this device. The browser engine is the default elsewhere.
+            recorderMode.current = currentDictationEngine(!!live.current.capabilities?.recorder) === "recorder";
             if (recorderMode.current) {
               return recorderRecognizer(mic, ev, (dataUrl, signal) =>
                 transcribeSpeech({ data: { dataUrl }, signal }).then((r) => (r.ok ? r.text : null)),
               );
             }
+            // Stop assistant audio before the audio session changes, so the route is free for the capture.
+            speakToken.current++;
+            stopSpeech.current();
+            stopSpeech.current = () => {};
             // WebKit dictation cannot share its input with a live getUserMedia track: release it first.
             if (mic.inUse) mic.release();
             setAudioSession("play-and-record");
@@ -356,13 +360,22 @@ export function VoicePanel({
           isHeld: () => hold.current !== null,
           pauseFor: (text, interim) => adaptivePause(text, interim, recorderMode.current),
           onEngine: setEngine,
-          voiceBargeIn:
+          // The browser speech service is unreachable here. Continue on the server recorder when it can run.
+          onBrowserSpeechFailed: () => {
+            if (!live.current.capabilities?.recorder) return false;
+            markBrowserSpeechUnavailable();
+            return true;
+          },
+          // Live barge-in runs only on the browser engine. The recorder must not listen while the assistant speaks.
+          voiceBargeIn: () =>
             !iosSingle &&
+            currentDictationEngine(!!live.current.capabilities?.recorder) !== "recorder" &&
             typeof window !== "undefined" &&
             !!(window.SpeechRecognition || window.webkitSpeechRecognition),
           restartMs: RECOGNIZER_RESTART_MS,
           gapMs: RECOGNIZER_GAP_MS,
-          settleMs: iosSingle ? RECOGNIZER_SETTLE_MS : 0,
+          // The audio route settles after the assistant's voice on every platform before the next capture opens.
+          settleMs: RECOGNIZER_SETTLE_MS,
           isUserSpeech: (heard, spoken) => !isEchoOf(heard, spoken),
           onBargeIn: () => {
             bargedIn.current = true;
@@ -575,8 +588,7 @@ export function VoicePanel({
   }
 
   // iPhone dictation records on the phone whenever the server can transcribe (header label "Recorder").
-  const recorderEngine =
-    dictationEngine({ ios: iosSingle, serverRecorder: !!capabilities?.recorder }) === "recorder";
+  const recorderEngine = currentDictationEngine(!!capabilities?.recorder) === "recorder";
   const busy =
     capabilityQuery.isPending || (phase === "thinking" && engine === "fallback" && !continuous);
   return (
