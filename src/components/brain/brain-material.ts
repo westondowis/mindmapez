@@ -36,7 +36,9 @@ import { strikeEnvelope } from "@/lib/lightning";
 // v6.13.8: rolls back the zero-key side effects of v6.13.4. With no server speech key, an unreachable browser speech service now shows one plain notice (type with the keyboard instead) and does not schedule a retry; the server recorder, MIME negotiation and the v6.13.4 fixes are unchanged.
 // v6.13.9: server speech-to-text failures are written to Diagnostics with their non-secret reason (code, provider, host, model, key variable, HTTP status, MIME, container, size); silence is no longer an error; a failed segment clears the recording flag.
 // v6.13.10: test-only type fix (node assert narrowing in voice-stt.test.ts); no app behaviour change.
-export const BRAIN_BUILD = "v6.13.10";
+// v6.13.11: xAI speech-to-text posts to xAI's /v1/stt with grok-voice-transcribe-2.0 (api.x.ai/v1/audio/transcriptions with whisper-1 returned 404). One request path for the recorder and the memory path; OpenAI-compatible LLM_API_KEY routing is unchanged. Diagnostics lines carry the panel mount number.
+// v6.13.12: the decoded audio is typed Uint8Array<ArrayBuffer>, so CI's TypeScript 5.9 accepts it as a Blob part (the v6.13.11 typecheck failed); no behaviour change.
+export const BRAIN_BUILD = "v6.13.12";
 
 /** Resting vs hovered sector lightning: pulse = flicker speed multiplier, amp = brightness. */
 export const HOT_REST = { pulse: 1, amp: 1 } as const;

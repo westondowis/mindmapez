@@ -6,22 +6,7 @@ import type { OrganizeResult } from "@/lib/types";
 import { resolveLlmConfig, type LlmConfig } from "@/lib/llm/config";
 import { buildRouter } from "@/lib/llm/router";
 import type { LlmMessage } from "@/lib/llm/types";
-import {
-  chooseUpload,
-  describeError,
-  estimateBytes,
-  parseDataUrl,
-  pickTranscript,
-  redactSecrets,
-  routeFields,
-  sniffContainer,
-  sttRoute,
-  STT_MAX_BYTES,
-  STT_MAX_DATA_URL_CHARS,
-  STT_MIN_BYTES,
-  STT_TIMEOUT_MS,
-  type SttFailure,
-} from "@/lib/voice-stt";
+import { runSpeechToText, STT_MAX_DATA_URL_CHARS, type SpeechToTextResult } from "@/lib/voice-stt";
 
 export type { LlmConfig } from "@/lib/llm/config";
 export type { LlmContentPart, LlmMessage } from "@/lib/llm/types";
@@ -98,40 +83,13 @@ export async function suggestTags(raw: string, existing: string[] = []): Promise
   }
 }
 
+/**
+ * The text of one recorded clip, for the memory path (memories.ts). Same provider routing, validation and request
+ * as the voice recorder, so xAI is never sent whisper-1. Null on any failure or an empty transcript.
+ */
 export async function transcribeAudio(dataUrl: string): Promise<string | null> {
-  if (process.env.LLM_API_KEY?.trim()) return transcribeSpeechText(dataUrl);
-  const apiKey = process.env.XAI_API_KEY;
-  if (!apiKey) return null;
-  const comma = dataUrl.indexOf(",");
-  if (comma < 0) return null;
-  const header = dataUrl.slice(0, comma);
-  const b64 = dataUrl.slice(comma + 1);
-  const mime = /data:([^;]+)/.exec(header)?.[1] ?? "audio/webm";
-  if (!/^audio\/(mp4|webm|ogg|wav|mpeg|x-m4a)$/i.test(mime) || b64.length > 8_000_000) return null;
-  const bytes = Buffer.from(b64, "base64");
-  if (!bytes.length || bytes.length > 6_000_000) return null;
-
-  const form = new FormData();
-  form.append("model", "whisper-1");
-  form.append(
-    "file",
-    new Blob([bytes], { type: mime }),
-    mime.includes("mp4") ? "audio.mp4" : "audio.webm",
-  );
-
-  try {
-    const res = await fetch("https://api.x.ai/v1/audio/transcriptions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-      signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { text?: string };
-    return json.text?.trim() || null;
-  } catch {
-    return null;
-  }
+  const r = await transcribeSpeechDetailed(dataUrl);
+  return r.ok && r.text ? r.text : null;
 }
 
 
@@ -188,77 +146,23 @@ export const synthesizeSpeech = createServerFn({ method: "POST" })
   }))
   .handler(async ({ data }): Promise<SpeechResult> => synthesizeSpeechText(data.text, data.choice));
 
-/** A transcription result, or the non-secret reason it failed (see SttFailure in @/lib/voice-stt). */
-export type SpeechToTextResult = { ok: true; text: string } | { ok: false; failure: SttFailure };
+export type { SpeechToTextResult } from "@/lib/voice-stt";
 
 /**
- * Speech to text for the voice recorder. Routing comes from sttRoute: LLM_API_KEY (OpenAI-compatible, at
- * LLM_BASE_URL) first, then XAI_API_KEY. The upload's container is taken from its bytes. Every failure says
- * why: the code, provider, host, model, key variable, HTTP status, MIME, container and size, and a redacted
- * provider message. Never throws. A request that succeeds with no words is { ok: true, text: "" }.
+ * Speech to text for the voice recorder. Routing, validation, the request and the transcript are all in
+ * runSpeechToText (@/lib/voice-stt), which this wraps with the real fetch. Never throws. Every failure names its
+ * reason; a successful request with no words is { ok: true, text: "" }.
  */
 export async function transcribeSpeechDetailed(
   dataUrl: string,
   env: Record<string, string | undefined> = process.env,
 ): Promise<SpeechToTextResult> {
-  const route = sttRoute(env);
-  const base = routeFields(route);
-  if (route.provider === "none") return { ok: false, failure: { code: "no_key", ...base } };
-  if (dataUrl.length > STT_MAX_DATA_URL_CHARS) {
-    return { ok: false, failure: { code: "too_large", ...base, bytes: estimateBytes(dataUrl) } };
-  }
-  const parsed = parseDataUrl(dataUrl);
-  if (!parsed) return { ok: false, failure: { code: "bad_url", ...base } };
-  const bytes = Buffer.from(parsed.base64, "base64");
-  const seen = { mime: parsed.mime.slice(0, 40), bytes: bytes.length };
-  const upload = chooseUpload(parsed.mime, sniffContainer(bytes));
-  if (!upload) return { ok: false, failure: { code: "bad_mime", ...base, ...seen } };
-  const sized = { ...base, ...seen, container: upload.container };
-  if (bytes.length < STT_MIN_BYTES) return { ok: false, failure: { code: "too_short", ...sized } };
-  if (bytes.length > STT_MAX_BYTES) return { ok: false, failure: { code: "too_large", ...sized } };
-
-  const apiKey = (env[route.keySource] ?? "").trim();
-  const secrets = [apiKey];
-  const form = new FormData();
-  form.append("model", route.model);
-  // `language` is an OpenAI-style field. The xAI branch has only ever sent model and file, so it keeps that shape.
-  if (route.provider === "openai_compat") form.append("language", "en");
-  form.append("file", new Blob([bytes], { type: upload.mime }), upload.filename);
-
-  let res: Response;
-  try {
-    res = await fetch(`${route.baseUrl}/audio/transcriptions`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiKey}` },
-      body: form,
-      signal: AbortSignal.timeout(STT_TIMEOUT_MS),
-    });
-  } catch (err) {
-    return { ok: false, failure: { code: "network", ...sized, detail: redactSecrets(describeError(err), secrets) } };
-  }
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    return {
-      ok: false,
-      failure: { code: "http", ...sized, status: res.status, detail: redactSecrets(body.slice(0, 400), secrets) },
-    };
-  }
-  let json: unknown;
-  try {
-    json = await res.json();
-  } catch {
-    return { ok: false, failure: { code: "bad_response", ...sized, status: res.status, detail: "body was not JSON" } };
-  }
-  const text = pickTranscript(json);
-  if (text === null) {
-    const shape = redactSecrets(JSON.stringify(json).slice(0, 400), secrets);
-    return { ok: false, failure: { code: "bad_response", ...sized, status: res.status, detail: `no transcript in ${shape}` } };
-  }
-  return { ok: true, text };
+  return runSpeechToText({ dataUrl, env, fetchImpl: fetch });
 }
 
 /**
- * Text only, for the memory path (transcribeAudio). Only the OpenAI-compatible LLM_API_KEY route, never XAI.
+ * Text only, through the OpenAI-compatible LLM_API_KEY route only (never XAI). Nothing calls it now that
+ * transcribeAudio uses transcribeSpeechDetailed; it is kept as a narrow helper and can be removed later.
  * Returns null on any failure.
  */
 export async function transcribeSpeechText(
