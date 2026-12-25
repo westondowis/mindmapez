@@ -145,7 +145,7 @@ export function estimateBytes(base64OrDataUrl: string): number {
 }
 
 /** Base64 to bytes, using only `atob` so it runs in the browser and in Node. Throws on invalid base64. */
-export function decodeBase64(b64: string) {
+export function decodeBase64(b64: string): Uint8Array<ArrayBuffer> {
   const binary = atob(b64);
   const out = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
@@ -244,7 +244,7 @@ export type SttFetch = (url: string, init: RequestInit) => Promise<Response>;
  * The multipart body for a route. `model` and `language` come first and `file` is last: xAI documents that the
  * file must be the last field, and OpenAI-style servers read the same order.
  */
-export function buildSttForm(model: string, upload: SttUpload, bytes: Uint8Array): FormData {
+export function buildSttForm(model: string, upload: SttUpload, bytes: Uint8Array<ArrayBuffer>): FormData {
   const form = new FormData();
   form.append("model", model);
   form.append("language", "en");
@@ -270,7 +270,7 @@ export async function runSpeechToText(input: {
   }
   const parsed = parseDataUrl(dataUrl);
   if (!parsed) return { ok: false, failure: { code: "bad_url", ...base } };
-  let bytes: Uint8Array;
+  let bytes: Uint8Array<ArrayBuffer>;
   try {
     bytes = decodeBase64(parsed.base64);
   } catch {
