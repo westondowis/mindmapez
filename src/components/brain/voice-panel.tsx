@@ -80,6 +80,9 @@ const LABEL: Record<Phase, string> = {
   error: "Try again",
 };
 
+/** Counts VoicePanel mounts on this page load, so each diagnostics line says which mount wrote it. */
+let panelMounts = 0;
+
 export function VoicePanel({
   glow,
   sector,
@@ -157,10 +160,16 @@ export function VoicePanel({
   const [line, setLine] = useState("");
   // Diagnostic trace shown in the panel. A fresh page load starts it empty.
   const [diag, setDiag] = useState<string[]>([]);
+  // A remount starts an empty trace. The mount number on every line shows when that happened: "#2" lines
+  // with no "#1" lines before them mean the panel was rebuilt and the earlier trace was lost.
+  const [mountNo] = useState(() => ++panelMounts);
   const logDiag = useCallback(
     (entry: string) =>
-      setDiag((d) => [...d.slice(-59), `${new Date().toLocaleTimeString("en-US", { hour12: false })} ${entry}`]),
-    [],
+      setDiag((d) => [
+        ...d.slice(-59),
+        `${new Date().toLocaleTimeString("en-US", { hour12: false })} #${mountNo} ${entry}`,
+      ]),
+    [mountNo],
   );
   useEffect(() => logDiag("panel mounted (page loaded)"), [logDiag]);
   const [reply, setReply] = useState("");

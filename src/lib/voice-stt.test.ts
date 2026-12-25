@@ -11,6 +11,7 @@ import {
   pickTranscript,
   redactSecrets,
   routeFields,
+  runSpeechToText,
   segmentOutcome,
   sniffContainer,
   sttRoute,
@@ -98,10 +99,10 @@ describe("provider routing", () => {
     assert.deepEqual(sttRoute({}), { provider: "none" });
   });
 
-  it("LLM_API_KEY alone uses OpenAI with whisper-1 by default", () => {
+  it("LLM_API_KEY alone uses OpenAI's transcriptions endpoint with whisper-1 by default", () => {
     assert.deepEqual(sttRoute({ LLM_API_KEY: "k" }), {
       provider: "openai_compat",
-      baseUrl: "https://api.openai.com/v1",
+      endpoint: "https://api.openai.com/v1/audio/transcriptions",
       host: "api.openai.com",
       model: "whisper-1",
       keySource: "LLM_API_KEY",
@@ -111,19 +112,22 @@ describe("provider routing", () => {
   it("LLM_BASE_URL and LLM_STT_MODEL override the endpoint and model, and trailing slashes are dropped", () => {
     const r = configured({ LLM_API_KEY: "k", LLM_BASE_URL: "https://gw.example/v1//", LLM_STT_MODEL: "gpt-4o-transcribe" });
     assert.equal(r.provider, "openai_compat");
-    assert.equal(r.baseUrl, "https://gw.example/v1");
+    assert.equal(r.endpoint, "https://gw.example/v1/audio/transcriptions");
     assert.equal(r.model, "gpt-4o-transcribe");
   });
 
-  it("XAI_API_KEY alone uses api.x.ai, and XAI_STT_MODEL can name the model", () => {
+  it("XAI_API_KEY alone uses xAI's /stt endpoint with grok-voice-transcribe-2.0", () => {
     assert.deepEqual(sttRoute({ XAI_API_KEY: "x" }), {
       provider: "xai",
-      baseUrl: "https://api.x.ai/v1",
+      endpoint: "https://api.x.ai/v1/stt",
       host: "api.x.ai",
-      model: "whisper-1",
+      model: "grok-voice-transcribe-2.0",
       keySource: "XAI_API_KEY",
     });
-    assert.equal(configured({ XAI_API_KEY: "x", XAI_STT_MODEL: "grok-stt" }).model, "grok-stt");
+  });
+
+  it("a stray whisper-1 cannot reach xAI: the xAI model is fixed, whatever XAI_STT_MODEL says", () => {
+    assert.equal(configured({ XAI_API_KEY: "x", XAI_STT_MODEL: "whisper-1" }).model, "grok-voice-transcribe-2.0");
   });
 
   it("LLM_API_KEY wins over XAI_API_KEY, and a blank LLM_API_KEY is ignored", () => {
@@ -221,8 +225,148 @@ describe("failure line for Diagnostics", () => {
     assert.deepEqual(routeFields(sttRoute({ XAI_API_KEY: "x" })), {
       provider: "xai",
       host: "api.x.ai",
-      model: "whisper-1",
+      model: "grok-voice-transcribe-2.0",
       keySource: "XAI_API_KEY",
     });
+  });
+});
+
+describe("runSpeechToText: the request sent and the transcript read, with a fake fetch", () => {
+  type Call = { url: string; init: RequestInit };
+  const XAI_KEY = "xai-secret-key-123";
+
+  /** A fetch stand-in that records each call and answers with a fresh response from `respond`. */
+  function fakeFetch(respond: () => Response) {
+    const calls: Call[] = [];
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return respond();
+    };
+    return { calls, fetchImpl };
+  }
+
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+  /** A base64 data URL whose bytes are an MP4 (ftyp box at offset 4) of the given size. */
+  function mp4DataUrl(size = 1000, mime = "audio/mp4") {
+    const bytes = new Uint8Array(size);
+    bytes.set(ascii("ftypM4A "), 4);
+    return `data:${mime};base64,${btoa(String.fromCharCode(...bytes))}`;
+  }
+
+  it("POSTs xAI's /stt with Bearer auth, the grok model, and the audio/mp4 file sent last", async () => {
+    const { calls, fetchImpl } = fakeFetch(() => json({ text: "hello there" }));
+    const r = await runSpeechToText({ dataUrl: mp4DataUrl(), env: { XAI_API_KEY: XAI_KEY }, fetchImpl });
+    assert.deepEqual(r, { ok: true, text: "hello there" });
+
+    assert.equal(calls.length, 1);
+    const [call] = calls;
+    assert.ok(call);
+    assert.equal(call.url, "https://api.x.ai/v1/stt");
+    assert.equal(call.init.method, "POST");
+    assert.deepEqual(call.init.headers, { Authorization: `Bearer ${XAI_KEY}` });
+    assert.ok(call.init.signal, "the request carries a timeout signal");
+
+    const form = call.init.body;
+    assert.ok(form instanceof FormData);
+    assert.deepEqual([...form.keys()], ["model", "language", "file"]);
+    assert.equal(form.get("model"), "grok-voice-transcribe-2.0");
+    const file = form.get("file");
+    if (!(file instanceof File)) assert.fail("the file field is not a File");
+    assert.equal(file.type, "audio/mp4");
+    assert.equal(file.name, "speech.mp4");
+    assert.equal(file.size, 1000);
+  });
+
+  it("reads the transcript from a nested result.text as well as a top-level text", async () => {
+    const { fetchImpl } = fakeFetch(() => json({ result: { text: "nested words" } }));
+    const r = await runSpeechToText({ dataUrl: mp4DataUrl(), env: { XAI_API_KEY: XAI_KEY }, fetchImpl });
+    assert.deepEqual(r, { ok: true, text: "nested words" });
+  });
+
+  it("a successful request with no words is an empty transcript, which is silence and not an error", async () => {
+    const { fetchImpl } = fakeFetch(() => json({ text: "  " }));
+    const r = await runSpeechToText({ dataUrl: mp4DataUrl(), env: { XAI_API_KEY: XAI_KEY }, fetchImpl });
+    assert.deepEqual(r, { ok: true, text: "" });
+  });
+
+  it("sends the OpenAI-compatible request to LLM_BASE_URL with the LLM key and model", async () => {
+    const { calls, fetchImpl } = fakeFetch(() => json({ text: "ok" }));
+    await runSpeechToText({
+      dataUrl: mp4DataUrl(),
+      env: { LLM_API_KEY: "sk-llm-key-value", LLM_BASE_URL: "https://gw.example/v1", LLM_STT_MODEL: "gpt-4o-transcribe" },
+      fetchImpl,
+    });
+    const [call] = calls;
+    assert.ok(call);
+    assert.equal(call.url, "https://gw.example/v1/audio/transcriptions");
+    assert.deepEqual(call.init.headers, { Authorization: "Bearer sk-llm-key-value" });
+    const form = call.init.body;
+    assert.ok(form instanceof FormData);
+    assert.equal(form.get("model"), "gpt-4o-transcribe");
+  });
+
+  it("a provider error is an http failure that names the route and status, with the key redacted", async () => {
+    const { fetchImpl } = fakeFetch(() => new Response(`not found, key ${XAI_KEY}`, { status: 404 }));
+    const r = await runSpeechToText({ dataUrl: mp4DataUrl(), env: { XAI_API_KEY: XAI_KEY }, fetchImpl });
+    if (r.ok) assert.fail("expected a failure");
+    assert.deepEqual(r.failure, {
+      code: "http",
+      provider: "xai",
+      host: "api.x.ai",
+      model: "grok-voice-transcribe-2.0",
+      keySource: "XAI_API_KEY",
+      status: 404,
+      mime: "audio/mp4",
+      container: "mp4",
+      bytes: 1000,
+      detail: "not found, key [redacted]",
+    });
+    const line = describeSttFailure(r.failure);
+    assert.ok(
+      line.startsWith("code=http provider=xai host=api.x.ai model=grok-voice-transcribe-2.0 key=XAI_API_KEY status=404"),
+      line,
+    );
+    assert.ok(!line.includes(XAI_KEY));
+  });
+
+  it("a transport error is a network failure, with the message redacted", async () => {
+    const fetchImpl = async (): Promise<Response> => {
+      throw new TypeError(`fetch failed for Bearer ${XAI_KEY}`);
+    };
+    const r = await runSpeechToText({ dataUrl: mp4DataUrl(), env: { XAI_API_KEY: XAI_KEY }, fetchImpl });
+    if (r.ok) assert.fail("expected a failure");
+    assert.equal(r.failure.code, "network");
+    assert.equal(r.failure.detail, "TypeError: fetch failed for Bearer [redacted]");
+  });
+
+  it("a success with no transcript in its body is bad_response, and says what came back", async () => {
+    const { fetchImpl } = fakeFetch(() => json({ error: "nope" }));
+    const r = await runSpeechToText({ dataUrl: mp4DataUrl(), env: { XAI_API_KEY: XAI_KEY }, fetchImpl });
+    if (r.ok) assert.fail("expected a failure");
+    assert.equal(r.failure.code, "bad_response");
+    assert.equal(r.failure.detail, 'no transcript in {"error":"nope"}');
+  });
+
+  it("refuses a clip under the minimum size before any request is made", async () => {
+    const { calls, fetchImpl } = fakeFetch(() => json({ text: "never" }));
+    const r = await runSpeechToText({ dataUrl: mp4DataUrl(100), env: { XAI_API_KEY: XAI_KEY }, fetchImpl });
+    if (r.ok) assert.fail("expected a failure");
+    assert.equal(r.failure.code, "too_short");
+    assert.equal(calls.length, 0);
+  });
+
+  it("refuses a non-audio MIME type, and makes no request at all without a key", async () => {
+    const { calls, fetchImpl } = fakeFetch(() => json({ text: "never" }));
+    const badMime = await runSpeechToText({ dataUrl: mp4DataUrl(1000, "text/plain"), env: { XAI_API_KEY: XAI_KEY }, fetchImpl });
+    if (badMime.ok) assert.fail("expected a failure");
+    assert.equal(badMime.failure.code, "bad_mime");
+
+    const noKey = await runSpeechToText({ dataUrl: mp4DataUrl(), env: {}, fetchImpl });
+    if (noKey.ok) assert.fail("expected a failure");
+    assert.equal(noKey.failure.code, "no_key");
+    assert.equal(noKey.failure.provider, "none");
+    assert.equal(calls.length, 0);
   });
 });
